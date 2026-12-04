@@ -67,6 +67,10 @@ export type Training = {
   requiere_computadora?: string;
   /** Lo que se llevaron: completa «¿ya pusieron en práctica …?» del seguimiento (migración 027). */
   aprendizajes?: string;
+  /** Reunión de expectativas con el cliente (migración 031; falta si no se ha corrido). */
+  reunion_expectativas?: string;
+  /** Encuesta a la mitad del programa; nace en 'No aplica' (migración 031). */
+  encuesta_intermedia?: string;
   contenido_facilitador: string;
   lista_participantes: string;
   impresion_manuales: string;

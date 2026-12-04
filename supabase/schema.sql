@@ -94,6 +94,8 @@ create table public.trainings (
   impresion_manuales text not null default 'Pendiente',    -- Quién imprime (presencial)
   encuestas_qr text not null default 'Pendiente',          -- QR/ligas de encuesta funcionando
   liga_sesion_valida text not null default 'Pendiente',    -- Liga Zoom generada y validada (online)
+  reunion_expectativas text not null default 'Pendiente',  -- Reunión de expectativas con el cliente (migración 031)
+  encuesta_intermedia text not null default 'No aplica',   -- Encuesta a la mitad en programas largos (migración 031)
   notes text not null default '',              -- Acciones específicas / notas
   internal_notes text not null default '',     -- Observaciones internas
   questions text not null default '',          -- Dudas

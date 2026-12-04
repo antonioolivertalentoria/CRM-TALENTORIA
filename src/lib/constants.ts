@@ -81,7 +81,11 @@ export function statusColor(value: string): string {
 
 // Checklist post-capacitación (según el Proceso de Logística):
 // entregas en máx. 48h, cierre administrativo y seguimiento 20/30 días.
-export const CHECKLIST_FIELDS: { key: string; label: string; hint: string }[] = [
+// `def` es el valor que se muestra cuando la columna todavía no existe en la
+// base (migración sin correr); sin `def` es "Pendiente".
+export const CHECKLIST_FIELDS: { key: string; label: string; hint: string; def?: string }[] = [
+  // Pao, 3-dic-2026: procedimiento de capacitaciones definido con Ari (migración 031)
+  { key: "reunion_expectativas", label: "Reunión de expectativas", hint: "Reunión con el cliente: máximo 3 semanas antes del curso; si hay menos tiempo, mínimo 24 horas antes" },
   { key: "mensaje_logistica", label: "Mensaje de logística", hint: "Enviar mensaje de logística por WhatsApp (20 días antes o de inmediato)" },
   { key: "mensaje_confirmacion", label: "Mensaje de confirmación", hint: "Enviar mensaje de confirmación por WhatsApp (2 días antes del curso)" },
   { key: "contenido_facilitador", label: "Contenido al facilitador", hint: "Entregar todo el contenido (14 días antes si es externo, 7 si es interno)" },
@@ -93,6 +97,9 @@ export const CHECKLIST_FIELDS: { key: string; label: string; hint: string }[] = 
   { key: "envio_constancias", label: "Constancias", hint: "Enviar constancias de participación (máx. 48h)" },
   { key: "envio_insignias", label: "Insignias", hint: "Enviar insignias digitales (máx. 48h)" },
   { key: "envio_dc3", label: "DC-3", hint: "Formatos DC-3 si el cliente los requiere" },
+  // Pao, 3-dic-2026: en Diplomado o programa de Liderazgo la encuesta va
+  // también a la mitad. Nace en "No aplica"; se activa poniéndola en Pendiente.
+  { key: "encuesta_intermedia", label: "Encuesta a la mitad", hint: "Programas largos (Diplomado, Liderazgo): ponla en Pendiente para mandar la encuesta también a la mitad", def: "No aplica" },
   { key: "encuesta_participantes", label: "Encuesta de satisfacción", hint: "Aplicar la encuesta a participantes y recabar resultados" },
   { key: "informe_encuesta", label: "Informe de encuesta", hint: "Entregar al cliente el informe de resultados de la encuesta de satisfacción" },
   { key: "envio_leads", label: "Leads a comercial", hint: "Compartir referidos de la encuesta con comercial" },

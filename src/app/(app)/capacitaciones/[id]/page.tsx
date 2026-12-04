@@ -433,7 +433,7 @@ export default async function TrainingDetailPage({
                 <p className="truncate text-[11px] text-slate-400">{f.hint}</p>
               </div>
               <StatusSelect
-                value={(training as unknown as Record<string, string>)[f.key] ?? "Pendiente"}
+                value={(training as unknown as Record<string, string>)[f.key] ?? f.def ?? "Pendiente"}
                 options={CHECK_STATUSES}
                 onChange={save(f.key)}
                 small

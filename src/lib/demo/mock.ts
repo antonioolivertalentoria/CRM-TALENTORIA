@@ -48,6 +48,8 @@ const DEFAULTS: Record<string, Row> = {
     impresion_manuales: "Pendiente",
     encuestas_qr: "Pendiente",
     liga_sesion_valida: "Pendiente",
+    reunion_expectativas: "Pendiente",
+    encuesta_intermedia: "No aplica",
     notes: "",
     internal_notes: "",
     questions: "",

@@ -488,6 +488,8 @@ const TRAINING_FIELDS = new Set([
   "impresion_manuales",
   "encuestas_qr",
   "liga_sesion_valida",
+  "reunion_expectativas",
+  "encuesta_intermedia",
   "factura",
   "seguimiento_20",
   "seguimiento_30",

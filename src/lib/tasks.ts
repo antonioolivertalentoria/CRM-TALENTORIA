@@ -254,6 +254,45 @@ export function computeTasks(
       });
     }
 
+    // Reunión de expectativas con el cliente (Pao, 3-dic-2026, procedimiento
+    // de capacitaciones definido con Ari): máximo 3 semanas antes del curso;
+    // si hay menos tiempo, a más tardar 24 horas antes (el día hábil previo).
+    // Solo cursos por venir. Sin la migración 031 el campo no existe y no
+    // se genera nada.
+    if (val("reunion_expectativas") === "Pendiente" && firstDate && firstDate >= today) {
+      // Si las 3 semanas ya pasaron, el límite es el día hábil previo al curso
+      const ideal = toFriday(addDays(firstDate, -21));
+      const cap = toFriday(addDays(firstDate, -1));
+      tasks.push({
+        ...base,
+        key: `${t.id}-reunion_expectativas`,
+        kind: "Preparación",
+        title: "Tener la reunión de expectativas con el cliente",
+        details:
+          "Procedimiento de capacitaciones: máximo 3 semanas antes del curso; si hay menos tiempo, a más tardar 24 horas antes.",
+        due: atLeast(ideal >= today ? ideal : cap, floor),
+        complete: trainingField("reunion_expectativas"),
+      });
+    }
+
+    // Encuesta a la mitad del programa (Pao, 3-dic-2026): en Diplomado o
+    // programa de Liderazgo se manda también a la mitad, por si hay que
+    // ajustar algo. Solo si la casilla se puso en Pendiente (nace en "No
+    // aplica"). Vence el día de la sesión de en medio y deja de salir
+    // cuando el programa termina (ahí ya solo queda la encuesta final).
+    if (val("encuesta_intermedia") === "Pendiente" && dates.length >= 2 && lastDate && today < lastDate) {
+      const mid = dates[Math.ceil(dates.length / 2) - 1];
+      tasks.push({
+        ...base,
+        key: `${t.id}-encuesta_intermedia`,
+        kind: "Seguimiento",
+        title: "Enviar la encuesta de satisfacción a la mitad del programa",
+        details: `Sesión ${Math.ceil(dates.length / 2)} de ${dates.length}: es la encuesta intermedia, para ajustar lo que haga falta. La encuesta final se manda aparte al terminar.`,
+        due: atLeast(toMonday(mid), floor),
+        complete: trainingField("encuesta_intermedia"),
+      });
+    }
+
     // Preparación previa (solo si el campo sigue Pendiente)
     const PRE_ITEMS: { field: string; label: string; days: number; applies: boolean }[] = [
       {
