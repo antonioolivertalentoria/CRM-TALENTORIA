@@ -1,4 +1,4 @@
-import { addBusinessDays, addDays, todayISO } from "./format";
+import { addBusinessDays, addDays, isWeekend, toFriday, toMonday, todayISO } from "./format";
 import { COMMERCIAL_CHANNEL_TRAININGS, CONTENT_OWNER, LOGISTICS_OWNER, firstName } from "./constants";
 import { followUpContext, followUpStage, type FollowUpContext, type FollowUpField, type FollowUpStage } from "./follow-up";
 import type { Client, CustomTask, Material, Session, Training, TrainingRequest } from "./types";
@@ -151,7 +151,14 @@ export function computeTasks(
   internalNames: string[] = []
 ): ComputedTask[] {
   const today = todayISO();
-  const tomorrow = addDays(today, 1);
+  // Ninguna tarea automática vence en sábado o domingo (Pao, 04-dic-2026):
+  // lo previo a la sesión se recorre al viernes anterior y lo posterior al
+  // lunes siguiente. `floor` y `tomorrow` son los pisos de las fechas ("de
+  // inmediato" y "mínimo un día"): en fin de semana el piso es el lunes, y
+  // en viernes lo previo a la sesión queda para ese mismo viernes.
+  const floor = toMonday(today);
+  const tomorrow = isWeekend(today) ? floor : toFriday(addDays(today, 1));
+  const nextWorkday = addBusinessDays(today, 1);
   const tasks: ComputedTask[] = [];
 
   for (const t of trainings) {
@@ -229,7 +236,7 @@ export function computeTasks(
         key: `${t.id}-logistica`,
         kind: "Logística",
         title: "Enviar mensaje de logística por WhatsApp",
-        due: firstDate ? atLeast(addDays(firstDate, -20), today) : null,
+        due: firstDate ? atLeast(toFriday(addDays(firstDate, -20)), floor) : null,
         complete: trainingField("mensaje_logistica"),
       });
     }
@@ -242,7 +249,7 @@ export function computeTasks(
         key: `${t.id}-confirmacion`,
         kind: "Logística",
         title: "Enviar mensaje de confirmación por WhatsApp",
-        due: atLeast(addDays(firstDate, -2), today),
+        due: atLeast(toFriday(addDays(firstDate, -2)), floor),
         complete: trainingField("mensaje_confirmacion"),
       });
     }
@@ -301,7 +308,7 @@ export function computeTasks(
         kind: "Preparación",
         title: item.label,
         details: item.field === "contenido_facilitador" ? contentDetails : undefined,
-        due: firstDate ? atLeast(addDays(firstDate, -item.days), tomorrow) : null,
+        due: firstDate ? atLeast(toFriday(addDays(firstDate, -item.days)), tomorrow) : null,
         complete: trainingField(item.field),
       });
     }
@@ -311,7 +318,7 @@ export function computeTasks(
       const due =
         m.due_date ??
         t.materials_deadline ??
-        (firstDate ? atLeast(addDays(firstDate, -contentDays), tomorrow) : null);
+        (firstDate ? atLeast(toFriday(addDays(firstDate, -contentDays)), tomorrow) : null);
       if (m.status === "Pendiente" || m.status === "En proceso") {
         tasks.push({
           ...base,
@@ -365,7 +372,7 @@ export function computeTasks(
                 kind: "Material",
                 title: "Hacer el informe de la encuesta y subir la liga",
                 details: `La encuesta ya se recabó. Pega la liga del informe y ${sender} se lo envía al cliente.`,
-                due: atLeast(due48h, tomorrow),
+                due: atLeast(due48h, nextWorkday),
                 complete: {
                   type: "training_link",
                   field: "informe_encuesta_url",
@@ -383,7 +390,7 @@ export function computeTasks(
               kind: "Entrega",
               title: "Enviar informe de la encuesta de satisfacción al cliente",
               details: `El informe ya está listo: ${t.informe_encuesta_url}`,
-              due: atLeast(due48h, tomorrow),
+              due: atLeast(due48h, nextWorkday),
               complete: trainingField(item.field),
             });
             continue;
@@ -428,7 +435,7 @@ export function computeTasks(
       ];
       const context = followUpContext(t);
       for (const s of seg) {
-        const due = addDays(lastDate, s.days);
+        const due = toMonday(addDays(lastDate, s.days));
         if (val(s.field) === "Pendiente" && today >= addDays(due, -3)) {
           tasks.push({
             ...base,

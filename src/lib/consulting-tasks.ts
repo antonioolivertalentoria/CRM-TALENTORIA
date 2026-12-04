@@ -1,4 +1,4 @@
-import { addBusinessDays, addDays, todayISO } from "./format";
+import { addBusinessDays, addDays, todayISO, toMonday } from "./format";
 import { COMMERCIAL_CHANNEL_CONSULTING, CONSULTING_DEFAULT_OWNER, LOGISTICS_OWNER } from "./constants";
 import type { ComputedTask } from "./tasks";
 import type {
@@ -255,5 +255,8 @@ export function computeConsultingTasks(projects: ConsultingProjectFull[]): Compu
   for (const t of tasks) {
     if (!t.assignee?.trim()) t.assignee = CONSULTING_DEFAULT_OWNER;
   }
+  // Ninguna tarea automática vence en sábado o domingo (Pao, 04-dic-2026):
+  // aquí los plazos corren desde una fecha, así que se recorren al lunes.
+  for (const t of tasks) if (t.due) t.due = toMonday(t.due);
   return tasks;
 }

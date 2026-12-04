@@ -73,6 +73,30 @@ export function addBusinessDays(iso: string, days: number): string {
   return toISO(d);
 }
 
+/**
+ * Fines de semana (pedido de Pao, 04-dic-2026): el equipo no trabaja sábado
+ * ni domingo, así que ninguna tarea automática debe vencer esos días.
+ *  - toFriday: lo que se prepara ANTES de un evento se recorre al viernes
+ *    anterior (hay que tenerlo listo antes del fin de semana).
+ *  - toMonday: lo que va DESPUÉS de un evento (seguimientos, plazos que
+ *    corren desde una fecha) se recorre al lunes siguiente.
+ * Entre semana las dos regresan la misma fecha.
+ */
+export function isWeekend(iso: string): boolean {
+  const dow = toDate(iso).getDay();
+  return dow === 0 || dow === 6;
+}
+
+export function toFriday(iso: string): string {
+  const dow = toDate(iso).getDay();
+  return dow === 6 ? addDays(iso, -1) : dow === 0 ? addDays(iso, -2) : iso;
+}
+
+export function toMonday(iso: string): string {
+  const dow = toDate(iso).getDay();
+  return dow === 6 ? addDays(iso, 2) : dow === 0 ? addDays(iso, 1) : iso;
+}
+
 /** "90" minutos → "1.5 h"; menos de una hora → "45 min". */
 export function formatMinutes(minutes: number): string {
   if (minutes < 60) return `${minutes} min`;

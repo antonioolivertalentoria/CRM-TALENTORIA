@@ -1,4 +1,4 @@
-import { addBusinessDays, addDays, todayISO } from "./format";
+import { addBusinessDays, addDays, todayISO, toMonday } from "./format";
 import { ternaDue } from "./projects";
 import type { ComputedTask } from "./tasks";
 import type { Client, RecruitmentCandidate, RecruitmentVacancy } from "./types";
@@ -344,5 +344,8 @@ export function computeRecruitmentTasks(vacancies: RecruitmentVacancyFull[]): Co
     }
   }
 
+  // Ninguna tarea automática vence en sábado o domingo (Pao, 04-dic-2026):
+  // aquí los plazos corren desde una fecha, así que se recorren al lunes.
+  for (const t of tasks) if (t.due) t.due = toMonday(t.due);
   return tasks;
 }
