@@ -8,11 +8,7 @@ import { addDays, daysBetween, formatDate, todayISO } from "@/lib/format";
 import {
   CHECKLIST_FIELDS,
   COMMERCIAL_OWNER,
-  DOC_ORDER_STATUSES,
   CONTENT_OWNER,
-  DOC_SEND_FIELD,
-  DOC_TYPES,
-  DOCUMENTS_MAKER,
   FINANCE_OWNER,
   LEAD_CHANNELS,
   MARKETING_COLLABORATOR,
@@ -21,19 +17,19 @@ import {
   PSYCHOMETRICS_OWNER,
   SEND_STATUSES,
   SEND_TYPES,
-  firstName,
   quoteFolder,
 } from "@/lib/constants";
 import { isMuted } from "@/lib/mail";
-import { defaultNeededBy, orderMaker, orderWhat } from "@/lib/document-orders";
 import { NEGATIVE_RESULTS, POSITIVE_RESULTS, addWorkingDays, findDef, loopRange } from "@/lib/marketing-flows";
 import { isPast, syncConsultingMeeting, syncConsultingSessionEvent, syncSessionEvent, syncTrainingEvents, type InviteResult } from "@/lib/calendar";
 import { DEFAULT_TZ, normalizeTz, tzShort } from "@/lib/timezones";
 import { ledgerServiceClient, syncTaskLedger } from "@/lib/task-ledger";
 import { psychometricPhase } from "@/lib/psychometric-tasks";
 import { isDemoMode } from "@/lib/demo/mock";
-import { seesAllProductivity } from "@/lib/productivity";
-import type { ConsultingAttachment, DocumentOrder, ConsultingChange, ConsultingInput, ConsultingMilestone, ConsultingSession, MarketingLead, MarketingPage, MarketingSend, MarketingStep, MarketingUrl, PsychometricPerson, RecruitmentAttachment, RecruitmentCandidate, RecruitmentVacancy, Subtask, TaskAttachment, TaskProgress, TaskProgressNote, TimeEntry, TrainingAttachment, TrainingRequest } from "@/lib/types";
+import { mexicoToday, seesAllProductivity } from "@/lib/productivity";
+import { trainingDates, trainingPendingDeliveries } from "@/lib/projects";
+import { loadProjects } from "@/lib/projects-data";
+import type { ConsultingAttachment, ConsultingChange, ConsultingInput, ConsultingMilestone, ConsultingSession, MarketingLead, MarketingPage, MarketingSend, MarketingStep, MarketingUrl, PsychometricPerson, RecruitmentAttachment, RecruitmentCandidate, RecruitmentVacancy, Subtask, TaskAttachment, TaskProgress, TaskProgressNote, TimeEntry, TrainingAttachment, TrainingRequest } from "@/lib/types";
 
 export type FormState = { error: string } | null;
 
@@ -669,10 +665,108 @@ export async function updateTrainingField(
     }
   }
 
+  // Entregables y seguimientos mueven el cierre del proyecto
+  if (field === "status" || TRAINING_CLOSE_TRIGGERS.has(field)) {
+    await syncTrainingClose(supabase, id, field === "status" ? value : "");
+  }
+
   revalidatePath(`/capacitaciones/${id}`);
   revalidatePath("/");
   revalidatePath("/tareas");
+  revalidatePath("/productividad");
   return null;
+}
+
+const TRAINING_CLOSE_TRIGGERS = new Set([
+  "envio_manual",
+  "envio_constancias",
+  "envio_insignias",
+  "envio_dc3",
+  "encuesta_participantes",
+  "informe_encuesta",
+  "encuesta_final",
+  "seguimiento_20",
+  "seguimiento_30",
+]);
+
+/** Guarda fechas de proyecto; si falta la migración 030, guarda lo demás. */
+async function updateWithProjectDates(
+  supabase: Awaited<ReturnType<typeof createSupabase>>,
+  table: string,
+  id: string,
+  update: Record<string, string | number | null>
+): Promise<{ message: string } | null> {
+  if (Object.keys(update).length === 0) return null;
+  const { error } = await supabase.from(table).update(update).eq("id", id);
+  if (!error) return null;
+  const rest = { ...update };
+  let dropped = false;
+  for (const col of ["closed_at", "start_date", "estimated_close"]) {
+    if (col in rest && error.message.includes(col)) {
+      delete rest[col];
+      dropped = true;
+    }
+  }
+  if (!dropped) return error;
+  if (Object.keys(rest).length === 0) return null;
+  const { error: second } = await supabase.from(table).update(rest).eq("id", id);
+  return second;
+}
+
+/**
+ * Cierre de una capacitación o team building (04-dic-2026): el proyecto se
+ * cierra cuando ya pasó la última sesión y no queda ningún entregable
+ * pendiente. Ahí se sella la fecha de cierre y la capacitación pasa a
+ * "En seguimiento" (días 20 y 30); al terminar los seguimientos queda
+ * "Finalizada". Si alguien regresa un entregable a Pendiente, se reabre.
+ * `manualStatus` es el estado que alguien acaba de elegir a mano.
+ */
+async function syncTrainingClose(
+  supabase: Awaited<ReturnType<typeof createSupabase>>,
+  id: string,
+  manualStatus = ""
+) {
+  try {
+    const { data } = await supabase
+      .from("trainings")
+      .select("*, sessions(session_date, status)")
+      .eq("id", id)
+      .maybeSingle();
+    if (!data) return;
+    /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+    const t = data as any;
+    if (t.status === "Cancelada" || t.status === "Propuesta") return;
+
+    const today = mexicoToday();
+    const isTB = t.kind === "Team building";
+    const { last } = trainingDates(t.sessions);
+    const delivered = !!last && last <= today && trainingPendingDeliveries(t).length === 0;
+    const followUpsDone = isTB || (t.seguimiento_20 !== "Pendiente" && t.seguimiento_30 !== "Pendiente");
+    const update: Record<string, string | null> = {};
+
+    if (manualStatus === "En seguimiento" || manualStatus === "Finalizada") {
+      // Lo cerró una persona: se sella hoy si no tenía fecha
+      if (!t.closed_at) update.closed_at = today;
+    } else if (manualStatus) {
+      // Lo regresó a un estado abierto
+      if (t.closed_at && !delivered) update.closed_at = null;
+    } else if (delivered) {
+      if (!t.closed_at && t.status !== "Finalizada") update.closed_at = today;
+      if (t.status === "Confirmada" || t.status === "En curso") {
+        update.status = followUpsDone ? "Finalizada" : "En seguimiento";
+      } else if (t.status === "En seguimiento" && followUpsDone) {
+        update.status = "Finalizada";
+      }
+    } else if (t.status === "En seguimiento") {
+      // Se regresó un entregable a Pendiente: el proyecto se reabre
+      update.closed_at = null;
+      update.status = "En curso";
+    }
+
+    await updateWithProjectDates(supabase, "trainings", id, update);
+  } catch {
+    // El cierre automático nunca debe tumbar el cambio que lo disparó.
+  }
 }
 
 export async function deleteTrainingAction(id: string, clientId: string, notify = false) {
@@ -1728,403 +1822,6 @@ export async function deleteTrainingRequestAction(id: string): Promise<FormState
   return null;
 }
 
-// ---------------- Pedidos de constancias, DC-3 y gafetes (migración 029) ----------------
-// Quien lleva el proyecto pide → América hace → América entrega → quien
-// pidió envía al cliente (en capacitaciones, envio_constancias/envio_dc3).
-
-const ORDERS_MISSING = "Falta correr la migración 029 en la base (pedidos de constancias, DC-3 y gafetes).";
-
-type OrderTraining = {
-  id: string;
-  short_name: string;
-  official_name: string;
-  kind?: string;
-  internal_owner: string;
-  participants_url: string;
-  drive_folder_url: string;
-  envio_constancias: string;
-  envio_dc3: string;
-  clients: { company: string } | null;
-  sessions: {
-    session_date: string | null;
-    duration_hours: number | null;
-    facilitator: string;
-    modality: string;
-    status: string;
-    enrolled: number | null;
-    attended: number | null;
-  }[];
-};
-
-async function loadOrderTraining(
-  supabase: Awaited<ReturnType<typeof createSupabase>>,
-  trainingId: string
-): Promise<OrderTraining | null> {
-  const { data } = await supabase
-    .from("trainings")
-    .select(
-      "id, short_name, official_name, kind, internal_owner, participants_url, drive_folder_url, envio_constancias, envio_dc3, clients(company), sessions(session_date, duration_hours, facilitator, modality, status, enrolled, attended)"
-    )
-    .eq("id", trainingId)
-    .maybeSingle();
-  return (data as unknown as OrderTraining) ?? null;
-}
-
-function orderTrainingDates(t: OrderTraining): string[] {
-  return t.sessions
-    .filter((s) => s.status !== "Cancelada" && s.session_date)
-    .map((s) => s.session_date!)
-    .sort();
-}
-
-/** Cuántas piezas sugerir: asistentes reales o, si no hay, inscritos. */
-function suggestedQuantity(t: OrderTraining): number | null {
-  const active = t.sessions.filter((s) => s.status !== "Cancelada");
-  const attended = Math.max(0, ...active.map((s) => s.attended ?? 0));
-  if (attended > 0) return attended;
-  const enrolled = Math.max(0, ...active.map((s) => s.enrolled ?? 0));
-  return enrolled > 0 ? enrolled : null;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-/**
- * Avisos por correo del pedido: a América cuando se lo piden o se lo
- * regresan a corregir, y a quien pidió cuando ya se lo entregaron. Nunca
- * se le avisa a quien hizo el cambio. Best effort: si falla, el pedido
- * queda guardado igual.
- */
-async function notifyDocumentOrder(
-  supabase: Awaited<ReturnType<typeof createSupabase>>,
-  event: "nuevo" | "correccion" | "entregado",
-  order: DocumentOrder,
-  actor: string
-) {
-  try {
-    const resendKey = process.env.RESEND_API_KEY;
-    if (!resendKey) return;
-
-    const recipient = event === "entregado" ? order.requested_by : orderMaker(order);
-    if (!recipient || recipient === actor) return;
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("email, full_name")
-      .eq("full_name", recipient)
-      .maybeSingle();
-    if (!profile?.email) return;
-
-    const t = await loadOrderTraining(supabase, order.training_id);
-    if (!t) return;
-    const what = orderWhat(order);
-    const project = `${t.short_name}${t.clients?.company ? ` (${t.clients.company})` : ""}`;
-    const dates = orderTrainingDates(t);
-    const active = t.sessions.filter((s) => s.status !== "Cancelada");
-    const hours = active.reduce((a, s) => a + (Number(s.duration_hours) || 0), 0);
-    const facilitators = [...new Set(active.map((s) => s.facilitator).filter(Boolean))];
-    const link = `https://crm-talentoria.vercel.app/capacitaciones/${t.id}`;
-    const row = (label: string, value: string) =>
-      value
-        ? `<tr><td style="padding:3px 12px 3px 0;color:#64748b;vertical-align:top">${label}</td><td style="padding:3px 0"><strong>${value}</strong></td></tr>`
-        : "";
-    const a = (url: string, text: string) =>
-      url ? `<a href="${escapeHtml(url)}" style="color:#0088bb">${text}</a>` : "";
-
-    let subject = "";
-    let heading = "";
-    let intro = "";
-    if (event === "nuevo") {
-      subject = `📄 Pedido: ${what} — ${project}`;
-      heading = `📄 ${escapeHtml(firstName(order.requested_by) || "Te")} te pide ${what}`;
-      intro = order.needed_by
-        ? `Para el <strong>${formatDate(order.needed_by)}</strong>.`
-        : "Sin fecha: en cuanto puedas.";
-    } else if (event === "correccion") {
-      subject = `↩ Corrección: ${what} — ${project}`;
-      heading = `↩ Hay que corregir ${what}`;
-      intro = `<strong>${escapeHtml(order.correction_note || "Revisa el pedido en el CRM.")}</strong>`;
-    } else {
-      subject = `✅ ${firstName(actor) || "América"} te entregó ${what} — ${project}`;
-      heading = `✅ Ya están ${what}`;
-      intro =
-        t.kind === "Team building" || !DOC_SEND_FIELD[order.doc_type]
-          ? "Ya te las entregaron."
-          : "Ya te las entregaron: ahora te toca enviarlas al cliente (la tarea ya está en tus pendientes).";
-    }
-
-    const html = `
-      <div style="font-family:Arial,sans-serif;color:#16345f;max-width:560px">
-        <div style="height:6px;background:linear-gradient(90deg,#00aeef,#e6007e);border-radius:3px"></div>
-        <h2 style="margin:16px 0 4px">${heading}</h2>
-        <p style="font-size:15px;margin:8px 0">${intro}</p>
-        <table style="font-size:14px;border-collapse:collapse;margin:12px 0">
-          ${row("Proyecto", escapeHtml(project))}
-          ${row("Nombre oficial", escapeHtml(t.official_name || ""))}
-          ${row("Fechas", dates.map((d) => formatDate(d)).join(", "))}
-          ${row("Horas", hours > 0 ? `${hours} h` : "")}
-          ${row("Facilitador", escapeHtml(facilitators.join(", ")))}
-          ${row("Pidió", escapeHtml(order.requested_by))}
-          ${event !== "entregado" ? row("Instrucciones", escapeHtml(order.details || "").replaceAll("\n", "<br>")) : ""}
-          ${row("Lista de participantes", a(t.participants_url, "Abrir lista"))}
-          ${row("Archivos", a(order.files_url, "Abrir archivos"))}
-        </table>
-        <a href="${link}" style="display:inline-block;background:linear-gradient(90deg,#00aeef,#e6007e);color:#fff;font-weight:bold;padding:10px 22px;border-radius:8px;text-decoration:none;margin-top:8px">Abrir la ficha</a>
-        <p style="color:#94a3b8;font-size:12px;margin-top:16px">
-          ${actor ? `Lo registró ${escapeHtml(actor)} en el CRM. ` : ""}— CRM Talentoría
-        </p>
-      </div>`;
-
-    const from = process.env.REMINDER_FROM ?? "CRM Talentoría <crm@talentoriacursos.com>";
-    if (isMuted(profile.email)) return;
-    await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [profile.email], subject, html }),
-    });
-  } catch {
-    // Cortesía: el pedido ya quedó guardado.
-  }
-}
-
-function sendOrderMailLater(
-  supabase: Awaited<ReturnType<typeof createSupabase>>,
-  event: "nuevo" | "correccion" | "entregado",
-  order: DocumentOrder,
-  actor: string
-) {
-  try {
-    after(() => notifyDocumentOrder(supabase, event, order, actor));
-  } catch {
-    void notifyDocumentOrder(supabase, event, order, actor);
-  }
-}
-
-function revalidateOrders(trainingId: string) {
-  revalidatePath(`/capacitaciones/${trainingId}`);
-  revalidatePath("/pedidos");
-  revalidatePath("/tareas");
-  revalidatePath("/teambuildings");
-}
-
-/** Pide constancias, DC-3 o gafetes a quien los hace (América). */
-export async function createDocumentOrderAction(fields: {
-  trainingId: string;
-  docType: string;
-  quantity: number | null;
-  neededBy: string | null;
-  details: string;
-  maker: string;
-  notify: boolean;
-}): Promise<{ error: string } | { order: DocumentOrder }> {
-  if (!(DOC_TYPES as readonly string[]).includes(fields.docType)) return { error: "Tipo de documento no válido." };
-
-  const supabase = await createSupabase();
-  const [requestedBy, t] = await Promise.all([
-    currentUserName(supabase),
-    loadOrderTraining(supabase, fields.trainingId),
-  ]);
-  if (!t) return { error: "No encontré el proyecto." };
-
-  const dates = orderTrainingDates(t);
-  const neededBy =
-    fields.neededBy ||
-    defaultNeededBy(fields.docType, dates[0] ?? null, dates[dates.length - 1] ?? null, todayISO());
-  const quantity = fields.quantity && fields.quantity > 0 ? Math.round(fields.quantity) : null;
-
-  const { data, error } = await supabase
-    .from("document_orders")
-    .insert({
-      training_id: fields.trainingId,
-      doc_type: fields.docType,
-      status: "Pedida",
-      quantity,
-      details: fields.details.trim(),
-      maker: fields.maker.trim() || DOCUMENTS_MAKER,
-      requested_by: requestedBy,
-      needed_by: neededBy,
-    })
-    .select("*")
-    .single();
-  if (error || !data) {
-    if (error?.message.includes("document_orders")) return { error: ORDERS_MISSING };
-    return { error: error?.message ?? "No se pudo registrar el pedido." };
-  }
-  const order = data as DocumentOrder;
-
-  // Si se piden, sí llevan: el "Enviar al cliente" del checklist vuelve a
-  // Pendiente para que aparezca cuando se las entreguen.
-  const sendField = t.kind === "Team building" ? undefined : DOC_SEND_FIELD[fields.docType];
-  if (sendField && (t as unknown as Record<string, string>)[sendField] === "No aplica") {
-    await supabase.from("trainings").update({ [sendField]: "Pendiente" }).eq("id", t.id);
-  }
-
-  await logActivity(
-    supabase,
-    "creó",
-    "pedido",
-    order.id,
-    `pidió ${orderWhat(order)} a ${order.maker} para "${t.short_name}"`
-  );
-  if (fields.notify) sendOrderMailLater(supabase, "nuevo", order, requestedBy);
-  revalidateOrders(fields.trainingId);
-  return { order };
-}
-
-/** Desde Mis tareas: "Pedir constancias a América" palomeado = pedido con los datos de la ficha. */
-export async function createDocumentOrderFromTaskAction(
-  trainingId: string,
-  docType: string
-): Promise<FormState> {
-  const supabase = await createSupabase();
-  const t = await loadOrderTraining(supabase, trainingId);
-  if (!t) return { error: "No encontré el proyecto." };
-  const res = await createDocumentOrderAction({
-    trainingId,
-    docType,
-    quantity: suggestedQuantity(t),
-    neededBy: null,
-    details: "",
-    maker: "",
-    notify: true,
-  });
-  return "error" in res ? { error: res.error } : null;
-}
-
-/**
- * Mueve el pedido de estado (Pedida ↔ Realizada ↔ Entregada) y sella la
- * fecha del paso. Al entregarse se le avisa a quien lo pidió.
- */
-export async function setDocumentOrderStatusAction(
-  id: string,
-  status: string
-): Promise<{ error: string } | { order: DocumentOrder }> {
-  if (!(DOC_ORDER_STATUSES as readonly string[]).includes(status)) return { error: "Estado no válido." };
-
-  const supabase = await createSupabase();
-  const { data: before } = await supabase.from("document_orders").select("*").eq("id", id).maybeSingle();
-  if (!before) return { error: "No encontré el pedido (¿ya lo borraron?)." };
-  const prev = before as DocumentOrder;
-  if (prev.status === status) return { order: prev };
-
-  const now = new Date().toISOString();
-  const patch: Record<string, string | null> = { status };
-  if (status === "Pedida") {
-    patch.made_at = null;
-    patch.delivered_at = null;
-  } else if (status === "Realizada") {
-    patch.made_at = prev.made_at ?? now;
-    patch.delivered_at = null;
-  } else {
-    patch.made_at = prev.made_at ?? now;
-    patch.delivered_at = now;
-  }
-
-  const { data, error } = await supabase
-    .from("document_orders")
-    .update(patch)
-    .eq("id", id)
-    .select("*")
-    .single();
-  if (error || !data) return { error: error?.message ?? "No se pudo guardar." };
-  const order = data as DocumentOrder;
-
-  const actor = await currentUserName(supabase);
-  const verb = status === "Realizada" ? "terminó" : status === "Entregada" ? "entregó" : "regresó a pedida";
-  await logActivity(supabase, "completó", "pedido", id, `${verb} ${orderWhat(order)}`);
-  if (status === "Entregada") sendOrderMailLater(supabase, "entregado", order, actor);
-  revalidateOrders(order.training_id);
-  return { order };
-}
-
-/** Para Mis tareas (allí solo importa si salió bien). */
-export async function advanceDocumentOrderAction(id: string, status: string): Promise<FormState> {
-  const res = await setDocumentOrderStatusAction(id, status);
-  return "error" in res ? { error: res.error } : null;
-}
-
-/** Regresa el pedido a América con lo que hay que corregir. */
-export async function requestDocumentCorrectionAction(
-  id: string,
-  note: string
-): Promise<{ error: string } | { order: DocumentOrder }> {
-  const text = note.trim();
-  if (!text) return { error: "Escribe qué hay que corregir." };
-
-  const supabase = await createSupabase();
-  const { data: before } = await supabase
-    .from("document_orders")
-    .select("corrections")
-    .eq("id", id)
-    .maybeSingle();
-  if (!before) return { error: "No encontré el pedido." };
-
-  const { data, error } = await supabase
-    .from("document_orders")
-    .update({
-      status: "Pedida",
-      made_at: null,
-      delivered_at: null,
-      corrections: (before.corrections ?? 0) + 1,
-      correction_note: text,
-    })
-    .eq("id", id)
-    .select("*")
-    .single();
-  if (error || !data) return { error: error?.message ?? "No se pudo guardar." };
-  const order = data as DocumentOrder;
-
-  const actor = await currentUserName(supabase);
-  await logActivity(supabase, "cambió", "pedido", id, `pidió corregir ${orderWhat(order)}: ${text}`);
-  sendOrderMailLater(supabase, "correccion", order, actor);
-  revalidateOrders(order.training_id);
-  return { order };
-}
-
-const ORDER_FIELDS = new Set(["quantity", "needed_by", "details", "files_url", "maker"]);
-
-export async function updateDocumentOrderField(
-  id: string,
-  field: string,
-  value: string
-): Promise<FormState> {
-  if (!ORDER_FIELDS.has(field)) return { error: "Campo no permitido." };
-  let parsed: string | number | null = value.trim();
-  if (field === "quantity") {
-    const n = parseInt(value, 10);
-    parsed = Number.isNaN(n) || n <= 0 ? null : n;
-  }
-  if (field === "needed_by" && !value) parsed = null;
-
-  const supabase = await createSupabase();
-  const { data, error } = await supabase
-    .from("document_orders")
-    .update({ [field]: parsed })
-    .eq("id", id)
-    .select("training_id")
-    .single();
-  if (error) return { error: error.message };
-  revalidateOrders(data.training_id);
-  return null;
-}
-
-export async function deleteDocumentOrderAction(id: string): Promise<FormState> {
-  const supabase = await createSupabase();
-  const { data: before } = await supabase.from("document_orders").select("*").eq("id", id).maybeSingle();
-  const { error } = await supabase.from("document_orders").delete().eq("id", id);
-  if (error) return { error: error.message };
-  if (before) {
-    const o = before as DocumentOrder;
-    await logActivity(supabase, "eliminó", "pedido", id, `canceló el pedido de ${orderWhat(o)}`);
-    revalidateOrders(o.training_id);
-  }
-  return null;
-}
-
 // ---------------- Archivos de team building (migración 011) ----------------
 
 /** Igual que los adjuntos de tareas: el navegador sube directo a Storage
@@ -2222,26 +1919,42 @@ export async function createConsultingProjectAction(
   const name = str(formData, "name");
   if (!clientId || !name) return { error: "El nombre del proyecto es obligatorio." };
 
+  // Las dos fechas se capturan desde el alta (dirección, 04-dic-2026): con
+  // ellas se sabe si el proyecto va a tiempo o retrasado.
+  const startDate = str(formData, "start_date");
+  const estimatedClose = str(formData, "estimated_close");
+  if (!startDate || !estimatedClose) {
+    return { error: "Captura la fecha de inicio y la fecha estimada de cierre del proyecto." };
+  }
+  if (estimatedClose < startDate) {
+    return { error: "La fecha estimada de cierre no puede ser anterior a la fecha de inicio." };
+  }
+
   const supabase = await createSupabase();
 
   const hours = str(formData, "contracted_hours");
-  const { data, error } = await supabase
+  const row = {
+    client_id: clientId,
+    name,
+    status: str(formData, "status") || "Transferido",
+    leader: str(formData, "leader"),
+    team: str(formData, "team"),
+    comercial: str(formData, "comercial") || "Perla Torres",
+    internal_owner: str(formData, "internal_owner"),
+    authorized_at: str(formData, "authorized_at") || null,
+    alcance: str(formData, "alcance"),
+    entregables: str(formData, "entregables"),
+    contracted_hours: hours ? Number(hours) || null : null,
+  };
+  let { data, error } = await supabase
     .from("consulting_projects")
-    .insert({
-      client_id: clientId,
-      name,
-      status: str(formData, "status") || "Transferido",
-      leader: str(formData, "leader"),
-      team: str(formData, "team"),
-      comercial: str(formData, "comercial") || "Perla Torres",
-      internal_owner: str(formData, "internal_owner"),
-      authorized_at: str(formData, "authorized_at") || null,
-      alcance: str(formData, "alcance"),
-      entregables: str(formData, "entregables"),
-      contracted_hours: hours ? Number(hours) || null : null,
-    })
+    .insert({ ...row, start_date: startDate, estimated_close: estimatedClose })
     .select("id")
     .single();
+  // Sin la migración 030 el proyecto se crea igual, solo sin sus fechas
+  if (error && (error.message.includes("start_date") || error.message.includes("estimated_close"))) {
+    ({ data, error } = await supabase.from("consulting_projects").insert(row).select("id").single());
+  }
 
   if (error || !data) {
     if (error?.message.includes("consulting_projects")) {
@@ -2265,6 +1978,8 @@ const CONSULTING_FIELDS = new Set([
   "comercial",
   "internal_owner",
   "authorized_at",
+  "start_date",
+  "estimated_close",
   "alcance",
   "entregables",
   "contracted_hours",
@@ -2314,6 +2029,8 @@ export async function updateConsultingField(
   let parsed: string | number | null = value;
   const nullableWhenEmpty = new Set([
     "authorized_at",
+    "start_date",
+    "estimated_close",
     "kickoff_date",
     "kickoff_start",
     "kickoff_end",
@@ -2329,12 +2046,25 @@ export async function updateConsultingField(
   if (nullableWhenEmpty.has(field) && !value) parsed = null;
 
   const supabase = await createSupabase();
-  const { error } = await supabase
-    .from("consulting_projects")
-    .update({ [field]: parsed })
-    .eq("id", id);
-
-  if (error) return { error: error.message };
+  const update: Record<string, string | number | null> = { [field]: parsed };
+  // El proyecto se cierra al enviar los entregables finales (o al ponerlo
+  // en Finalizado): se sella la fecha para saber si cerró a tiempo.
+  if (field === "entregables_enviados" || (field === "status" && value === "Finalizado")) {
+    const { data: cur } = await supabase.from("consulting_projects").select("*").eq("id", id).maybeSingle();
+    const closedAt = (cur as { closed_at?: string | null } | null)?.closed_at ?? null;
+    if (field === "entregables_enviados" && value === "Pendiente") {
+      if (closedAt) update.closed_at = null;
+    } else if (!closedAt && value !== "No aplica") {
+      update.closed_at = mexicoToday();
+    }
+  }
+  const error = await updateWithProjectDates(supabase, "consulting_projects", id, update);
+  if (error) {
+    if (field === "start_date" || field === "estimated_close") {
+      return { error: "Falta correr la migración 030 en la base para guardar las fechas del proyecto." };
+    }
+    return { error: error.message };
+  }
 
   // Actividad: cambios de fase y checklist completado
   if (field === "status" || value === "Listo" || value === "No aplica") {
@@ -2362,6 +2092,7 @@ export async function updateConsultingField(
   revalidatePath(`/consultoria/${id}`);
   revalidatePath("/consultoria");
   revalidatePath("/tareas");
+  revalidatePath("/productividad");
   return null;
 }
 
@@ -2887,27 +2618,34 @@ export async function createVacancyAction(
   const budget = str(formData, "budget");
   const guarantee = intOrNull(formData, "guarantee_days");
 
-  const { data, error } = await supabase
+  const row = {
+    client_id: clientId,
+    position,
+    status: "Requisición",
+    recruiter: str(formData, "recruiter"),
+    comercial: str(formData, "comercial") || "Perla Torres",
+    internal_owner: str(formData, "internal_owner"),
+    openings: intOrNull(formData, "openings") ?? 1,
+    salary: str(formData, "salary"),
+    location: str(formData, "location"),
+    modality: str(formData, "modality"),
+    perfil: str(formData, "perfil"),
+    quote_authorized_at: str(formData, "quote_authorized_at") || null,
+    requisition_at: str(formData, "requisition_at") || null,
+    guarantee_days: guarantee ?? 90,
+    budget: budget ? Number(budget) || null : null,
+  };
+  // Fecha estimada de cierre: la pone el reclutador (aquí o después en la ficha)
+  const estimatedClose = str(formData, "estimated_close") || null;
+  let { data, error } = await supabase
     .from("recruitment_vacancies")
-    .insert({
-      client_id: clientId,
-      position,
-      status: "Requisición",
-      recruiter: str(formData, "recruiter"),
-      comercial: str(formData, "comercial") || "Perla Torres",
-      internal_owner: str(formData, "internal_owner"),
-      openings: intOrNull(formData, "openings") ?? 1,
-      salary: str(formData, "salary"),
-      location: str(formData, "location"),
-      modality: str(formData, "modality"),
-      perfil: str(formData, "perfil"),
-      quote_authorized_at: str(formData, "quote_authorized_at") || null,
-      requisition_at: str(formData, "requisition_at") || null,
-      guarantee_days: guarantee ?? 90,
-      budget: budget ? Number(budget) || null : null,
-    })
+    .insert({ ...row, estimated_close: estimatedClose })
     .select("id")
     .single();
+  // Sin la migración 030 la vacante se crea igual, solo sin esa fecha
+  if (error && error.message.includes("estimated_close")) {
+    ({ data, error } = await supabase.from("recruitment_vacancies").insert(row).select("id").single());
+  }
 
   if (error || !data) {
     if (error?.message.includes("recruitment_vacancies")) {
@@ -2948,6 +2686,7 @@ const VACANCY_FIELDS = new Set([
   "published_at",
   "candidates_sent_at",
   "hire_date",
+  "estimated_close",
   "guarantee_days",
   "levantamiento_autorizado",
   "continua_persona",
@@ -3022,6 +2761,11 @@ export async function updateRecruitmentField(
       error: "Esta tarea se completa capturando la fecha de ingreso en la ficha de la vacante.",
     };
   }
+  if (field === "estimated_close_pending") {
+    return {
+      error: "Esta tarea se completa capturando la fecha estimada de cierre en la ficha de la vacante.",
+    };
+  }
 
   const supabase = await createSupabase();
 
@@ -3072,6 +2816,7 @@ export async function updateRecruitmentField(
     "published_at",
     "candidates_sent_at",
     "hire_date",
+    "estimated_close",
     "budget",
   ]);
   if (numeric.has(field) && value) {
@@ -3084,6 +2829,12 @@ export async function updateRecruitmentField(
   // El cliente autoriza el levantamiento: se sella la fecha del paso 8
   if (field === "levantamiento_autorizado" && value === "Autorizado") {
     update.profile_authorized_at = todayISO();
+  }
+  // "Ingreso confirmado" cierra el reclutamiento (04-dic-2026): se sella la
+  // fecha de cierre y de ahí la vacante entra en seguimiento (garantía).
+  if (field === "ingreso_confirmado") {
+    if (value === "Listo") update.closed_at = mexicoToday();
+    if (value === "Pendiente") update.closed_at = null;
   }
 
   // Pausar guarda en qué fase iba; reanudar la limpia y, si la terna ya
@@ -3108,12 +2859,17 @@ export async function updateRecruitmentField(
     }
   }
 
-  let { error } = await supabase.from("recruitment_vacancies").update(update).eq("id", id);
+  let error = await updateWithProjectDates(supabase, "recruitment_vacancies", id, update);
   // Sin la migración 023 la pausa funciona igual, solo sin memoria de fase
   if (error && field === "status" && error.message.includes("paused_")) {
     ({ error } = await supabase.from("recruitment_vacancies").update({ status: value }).eq("id", id));
   }
-  if (error) return { error: error.message };
+  if (error) {
+    if (field === "estimated_close") {
+      return { error: "Falta correr la migración 030 en la base para guardar la fecha estimada de cierre." };
+    }
+    return { error: error.message };
+  }
 
   // La fase avanza sola con los hitos del flujo
   if (field === "levantamiento_perfil" && value === "Listo")
@@ -3149,6 +2905,7 @@ export async function updateRecruitmentField(
   revalidatePath(`/reclutamiento/${id}`);
   revalidatePath("/reclutamiento");
   revalidatePath("/tareas");
+  revalidatePath("/productividad");
   return null;
 }
 
@@ -4528,6 +4285,52 @@ export async function updateLedgerContextAction(taskKey: string, text: string): 
     .update({ context: text.trim().slice(0, 1000), context_by: name, context_at: new Date().toISOString() })
     .eq("task_key", taskKey);
   if (error) return { error: error.message };
+  revalidatePath("/productividad");
+  return null;
+}
+
+/**
+ * Comentario del responsable sobre un proyecto con retraso o vencido
+ * (migración 030). Lo registra quien lleva el proyecto; dirección solo en
+ * proyectos sin una persona del equipo detrás.
+ */
+export async function updateProjectContextAction(projectKey: string, text: string): Promise<FormState> {
+  const supabase = await createSupabase();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Tu sesión venció; vuelve a entrar." };
+  const name = await currentUserName(supabase);
+
+  const project = (await loadProjects(supabase)).find((p) => p.key === projectKey);
+  if (!project) return { error: "No encontré ese proyecto." };
+
+  let allowed = project.owner === name;
+  if (!allowed && (seesAllProductivity(user.email) || isDemoMode())) {
+    const { data: people } = await supabase.from("profiles").select("full_name");
+    const teamNames = new Set(((people ?? []) as { full_name: string }[]).map((p) => p.full_name));
+    allowed = !teamNames.has(project.owner);
+  }
+  if (!allowed) return { error: "El comentario lo registra la persona que lleva el proyecto." };
+
+  const sb = ledgerServiceClient();
+  if (!sb) return { error: "Falta la llave de servicio en el servidor." };
+  const now = new Date().toISOString();
+  const { error } = await sb.from("project_tracking").upsert(
+    {
+      project_key: projectKey,
+      module: project.division,
+      context: text.trim().slice(0, 1000),
+      context_by: name,
+      context_at: now,
+      updated_at: now,
+    },
+    { onConflict: "project_key" }
+  );
+  if (error) {
+    if (error.message.includes("project_tracking")) return { error: "Falta correr la migración 030 en la base." };
+    return { error: error.message };
+  }
   revalidatePath("/productividad");
   return null;
 }

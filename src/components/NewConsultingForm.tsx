@@ -51,6 +51,17 @@ export function NewConsultingForm({
           <input name="name" required placeholder="Ej. Diagnóstico de clima y cultura" className={input} />
         </div>
         <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-500">Fecha de inicio *</label>
+          <input name="start_date" type="date" required className={input} />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-500">Fecha estimada de cierre *</label>
+          <input name="estimated_close" type="date" required className={input} />
+          <p className="mt-1 text-[11px] text-slate-400">
+            Con estas dos fechas el CRM sabe si el proyecto va a tiempo o retrasado.
+          </p>
+        </div>
+        <div>
           <label className="mb-1 block text-xs font-semibold text-slate-500">Fecha de autorización / transferencia</label>
           <input name="authorized_at" type="date" className={input} />
           <p className="mt-1 text-[11px] text-slate-400">Desde aquí corren los plazos de arranque (24-48h).</p>

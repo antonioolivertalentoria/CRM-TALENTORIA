@@ -75,6 +75,8 @@ export type Training = {
   notes: string;
   internal_notes: string;
   questions: string;
+  /** Día en que se cerró el proyecto: entregables enviados (migración 030). */
+  closed_at?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -294,6 +296,11 @@ export type ConsultingProject = {
   comercial: string;
   internal_owner: string;
   authorized_at: string | null;
+  /** Fecha de inicio y fecha estimada de cierre, capturadas desde el alta (migración 030). */
+  start_date?: string | null;
+  estimated_close?: string | null;
+  /** Día en que se enviaron los entregables finales (migración 030). */
+  closed_at?: string | null;
   alcance: string;
   entregables: string;
   contracted_hours: number | null;
@@ -440,6 +447,10 @@ export type RecruitmentVacancy = {
   published_at: string | null;
   candidates_sent_at: string | null;
   hire_date: string | null;
+  /** Fecha estimada de cierre, la captura el reclutador (migración 030). */
+  estimated_close?: string | null;
+  /** Día en que se confirmó el ingreso: ahí se cierra el reclutamiento (migración 030). */
+  closed_at?: string | null;
   guarantee_days: number;
   /** Fase en la que iba cuando se pausó (migración 023). */
   paused_from?: string | null;

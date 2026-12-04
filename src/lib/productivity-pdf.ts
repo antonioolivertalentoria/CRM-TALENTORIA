@@ -5,6 +5,8 @@ import {
   OUTCOMES,
   OUTCOME_COLOR,
   OUTCOME_LABEL,
+  PROJECT_LABEL,
+  PROJECT_OUTCOMES,
   countRows,
   mexicoDate,
   pctOf,
@@ -17,22 +19,27 @@ import {
   type DashRow,
   type PersonAgreement,
 } from "./productivity";
+import { PROJECTS_START, PSYCHOMETRIC_DELIVERY_DAYS, TRAINING_CLOSE_DAYS } from "./projects";
 
 /**
  * Reporte de productividad en PDF (botón "Generar reporte" de
  * /productividad). Usa los mismos datos, filtros y paleta que el dashboard:
  *  - Sin persona: reporte del equipo (indicadores, tendencia, carga por
  *    semana, desglose por persona en orden alfabético con su meta y acuse,
- *    por proceso, dependencias y las tareas que requieren seguimiento).
+ *    por división y los proyectos que requieren seguimiento).
  *  - Con persona: reporte individual (lo mismo para esa persona, sus
- *    acuerdos del mes y el detalle de todas sus tareas).
+ *    acuerdos del mes y el detalle de todos sus proyectos).
+ * Desde el 04-dic-2026 todo va por PROYECTOS; solo la gráfica "Tareas por
+ * semana" sigue por tareas (`taskRows`).
  * Tono neutro: sin rankings ni lenguaje de presión, como la página.
  * Lógica pura (sin Supabase) para poder probarla fuera de Next.
  */
 
 export type ProductivityReportInput = {
-  /** Tareas ya clasificadas (todas las visibles, de los seis meses). */
+  /** Proyectos ya clasificados (todos los visibles, de los seis meses). */
   rows: DashRow[];
+  /** Tareas de la bitácora: solo para la gráfica "Tareas por semana". */
+  taskRows: DashRow[];
   /** Los seis meses de la tendencia; el último es `period`. */
   months: string[];
   period: string;
@@ -40,7 +47,7 @@ export type ProductivityReportInput = {
   today: string;
   /** "" = todo el equipo. */
   person: string;
-  /** "" = todos los procesos. */
+  /** "" = todas las divisiones. */
   module: string;
   /** Personas en orden alfabético ("Sin responsable" al final). */
   people: string[];
@@ -79,12 +86,12 @@ const WAITING = hex("#1d5fae");
 const WHITE = rgb(1, 1, 1);
 const OC = Object.fromEntries(OUTCOMES.map((o) => [o, hex(OUTCOME_COLOR[o])])) as Record<DashOutcome, RGB>;
 
-/** Estado de una sola tarea (las etiquetas de OUTCOME_LABEL van en plural). */
+/** Estado de un solo proyecto (las etiquetas de PROJECT_LABEL van en plural). */
 const STATUS_ONE: Record<DashOutcome, string> = {
   a_tiempo: "A tiempo",
   tarde: "Con retraso",
   bloqueada: "En espera de terceros",
-  vencida: "Vencida",
+  vencida: "Vencido",
   por_vencer: "En plazo",
 };
 
@@ -93,7 +100,7 @@ const COLUMN: Record<DashOutcome, string> = {
   a_tiempo: "A tiempo",
   tarde: "Con retraso",
   bloqueada: "En espera",
-  vencida: "Vencidas",
+  vencida: "Vencidos",
   por_vencer: "En plazo",
 };
 
@@ -118,10 +125,10 @@ function days(n: number): string {
 }
 
 export async function buildProductivityPdf(input: ProductivityReportInput): Promise<Uint8Array> {
-  const { rows, months, period, today, person, module, people, agreements, agreementsReady, excluded, startedOn } = input;
+  const { rows, taskRows, months, period, today, person, module, people, agreements, agreementsReady, excluded } = input;
   const current = today.slice(0, 7);
   const scopeName = person || "Todo el equipo";
-  const moduleName = module || "Todos los procesos";
+  const moduleName = module || "Todas las divisiones";
   const monthName = cap(periodLabel(period));
   const teamView = !person;
 
@@ -129,12 +136,13 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
   const inScope = (r: DashRow) => (!person || r.person === person) && (!module || moduleOf(r) === module);
   const scoped = rows.filter(inScope);
   const monthRows = scoped.filter((r) => r.period === period);
+  const taskMonthRows = taskRows.filter((r) => inScope(r) && r.period === period);
   const counts = countRows(monthRows);
   const pct = pctOf(counts);
   const base = counts.a_tiempo + counts.tarde + counts.vencida;
   const prevPeriod = months.length > 1 ? months[months.length - 2] : null;
   const prevPct = prevPeriod ? pctOf(countRows(scoped.filter((r) => r.period === prevPeriod))) : null;
-  const lateRows = monthRows.filter((r) => r.outcome === "tarde" || r.outcome === "vencida");
+  const lateRows = monthRows.filter((r) => r.outcome === "tarde");
   const avgLate = lateRows.length
     ? Math.round((lateRows.reduce((s, r) => s + r.daysLate, 0) / lateRows.length) * 10) / 10
     : null;
@@ -220,10 +228,10 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
     }
   };
 
-  const legend = (x: number) => {
+  const legend = (x: number, list: DashOutcome[] = OUTCOMES, labels: Record<DashOutcome, string> = OUTCOME_LABEL) => {
     let cx = x;
-    for (const o of OUTCOMES) {
-      const label = OUTCOME_LABEL[o];
+    for (const o of list) {
+      const label = labels[o];
       swatch(cx, y - 0.5, o, 6.5);
       text(label, cx + 9, y, 7.5, font, MUTED);
       cx += 9 + font.widthOfTextAtSize(clean(label), 7.5) + 12;
@@ -284,8 +292,8 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
       {
         s:
           base === 0
-            ? "Aún no hay tareas evaluadas en el periodo."
-            : `${counts.a_tiempo} de ${base} ${base === 1 ? "tarea evaluada" : "tareas evaluadas"}`,
+            ? "Aún no hay proyectos evaluados en el periodo."
+            : `${counts.a_tiempo} de ${base} ${base === 1 ? "proyecto evaluado" : "proyectos evaluados"}`,
       },
     ];
     if (delta !== null && prevPeriod) {
@@ -304,20 +312,20 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
     let x = M;
     tile(x, firstW, "Cumplimiento a tiempo", pct === null ? "-" : `${pct}%`, heroNotes, undefined, true);
     x += firstW + gap;
-    tile(x, otherW, "Tareas del mes", String(totalOf(counts)), [{ s: `${counts.por_vencer} en plazo` }]);
+    tile(x, otherW, "Proyectos del mes", String(totalOf(counts)), [{ s: `${counts.por_vencer} en plazo` }]);
+    x += otherW + gap;
+    tile(x, otherW, PROJECT_LABEL.a_tiempo, String(counts.a_tiempo), [{ s: "Cerrados en su fecha o antes" }], "a_tiempo");
     x += otherW + gap;
     tile(
       x,
       otherW,
-      OUTCOME_LABEL.tarde,
+      PROJECT_LABEL.tarde,
       String(counts.tarde),
-      [{ s: avgLate !== null ? `Retraso promedio: ${days(avgLate)}` : "Cerradas después de su fecha" }],
+      [{ s: avgLate !== null ? `Retraso promedio: ${days(avgLate)}` : "Cerrados después de su fecha" }],
       "tarde"
     );
     x += otherW + gap;
-    tile(x, otherW, OUTCOME_LABEL.vencida, String(counts.vencida), [{ s: "Abiertas después de su fecha" }], "vencida");
-    x += otherW + gap;
-    tile(x, otherW, "En espera", String(counts.bloqueada), [{ s: "De terceros; no entran al porcentaje" }], "bloqueada");
+    tile(x, otherW, PROJECT_LABEL.vencida, String(counts.vencida), [{ s: "Abiertos después de su fecha" }], "vencida");
     y = top - tileH - 18;
   }
 
@@ -341,8 +349,8 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
       text("Meta acordada", lx + 81, y, 7, font, MUTED);
     }
     y -= 10;
-    text("Tareas cerradas en su fecha compromiso, últimos seis meses.", M, y, 7, font, MUTED);
-    text("Según su fecha compromiso dentro del mes.", rightX, y, 7, font, MUTED);
+    text("Proyectos cerrados en su fecha estimada, últimos seis meses.", M, y, 7, font, MUTED);
+    text("Tareas según su fecha compromiso dentro del mes.", rightX, y, 7, font, MUTED);
     y -= 4;
     const top = y;
 
@@ -397,7 +405,7 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
         textCenter(`${v}%`, X(i), below ? Y(v) - 12 : Y(v) + 6, 7, bold, INK);
       });
       if (trend.every((p) => p.pct === null)) {
-        textCenter("Aún no hay tareas evaluadas en estos meses.", x0 + padL + innerW / 2, top - padT - innerH / 2, 8, italic, MUTED);
+        textCenter("Aún no hay proyectos evaluados en estos meses.", x0 + padL + innerW / 2, top - padT - innerH / 2, 8, italic, MUTED);
       }
     }
 
@@ -406,7 +414,7 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
       const x0 = rightX;
       const w = rightW;
       const weeks = weeksOfMonth(period);
-      const data = weeks.map((wk) => countRows(monthRows.filter((r) => r.deadline >= wk.start && r.deadline <= wk.end)));
+      const data = weeks.map((wk) => countRows(taskMonthRows.filter((r) => r.deadline >= wk.start && r.deadline <= wk.end)));
       const max = niceMax(Math.max(0, ...data.map(totalOf)));
       const padL = 22;
       const padR = 4;
@@ -439,7 +447,8 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
       });
     }
     y = top - chartH - 10;
-    legend(M);
+    // La leyenda es de la gráfica de tareas (la única que sigue por tareas)
+    legend(M + W - 300);
     y -= 8;
   }
 
@@ -449,7 +458,7 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
     const cols: { key: string; header: string; w: number }[] = [
       { key: "label", header: firstHeader, w: withAgreements ? 104 : 140 },
       { key: "bar", header: "Distribución", w: withAgreements ? 84 : 116 },
-      ...OUTCOMES.map((o) => ({ key: o, header: COLUMN[o], w: o === "tarde" ? 36 : o === "bloqueada" ? 38 : o === "vencida" ? 36 : 34 })),
+      ...PROJECT_OUTCOMES.map((o) => ({ key: o, header: COLUMN[o], w: o === "tarde" || o === "vencida" ? 44 : 42 })),
       { key: "total", header: "Total", w: 30 },
       { key: "pct", header: "Cumplimiento", w: withAgreements ? 54 : 68 },
       ...(withAgreements
@@ -533,7 +542,7 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
     drawHeader();
     if (items.length === 0) {
       y -= 12;
-      text("Sin tareas en este periodo.", M + 2, y, 8, italic, MUTED);
+      text("Sin proyectos en este periodo.", M + 2, y, 8, italic, MUTED);
       y -= 14;
       return;
     }
@@ -549,7 +558,7 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
   if (teamView) {
     section(
       "Por persona",
-      "En orden alfabético. Cumplimiento = a tiempo ÷ (a tiempo + con retraso + vencidas); las tareas en espera de terceros y en plazo no entran al porcentaje."
+      "Proyectos del mes por responsable, en orden alfabético. Cumplimiento = a tiempo ÷ (a tiempo + con retraso + vencidos); los que siguen en plazo no entran al porcentaje."
     );
     const items: Item[] = people
       .map((p) => ({
@@ -598,47 +607,16 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
 
   {
     const modules = [...new Set(monthRows.map(moduleOf))].sort((a, b) => a.localeCompare(b, "es"));
-    section("Por proceso", "Tareas del mes según el proceso del CRM que las generó.");
+    section("Por división", "Proyectos del mes según su división.");
     breakdown(
-      "Proceso",
+      "División",
       modules.map((m) => ({ label: m, counts: countRows(monthRows.filter((r) => moduleOf(r) === m)) })),
       false,
       "Total"
     );
   }
 
-  // ---------- Dependencias externas ----------
-  {
-    const map = new Map<string, number>();
-    for (const r of monthRows) {
-      if (r.outcome !== "bloqueada") continue;
-      const who = (r.waitingFor ?? "").trim() || "Sin detalle";
-      map.set(who, (map.get(who) ?? 0) + 1);
-    }
-    const deps = [...map.entries()].sort((a, b) => b[1] - a[1]);
-    section("Dependencias externas", "Tareas en espera de terceros y de qué dependen.", 30);
-    if (deps.length === 0) {
-      text("Sin tareas en espera de terceros en este periodo.", M, y, 8.5, italic, MUTED);
-      y -= 12;
-    } else {
-      const labelW = 180;
-      const max = Math.max(1, ...deps.map((d) => d[1]));
-      for (const [label, n] of deps.slice(0, 12)) {
-        ensure(14);
-        text(fit(label, font, 8, labelW - 8), M, y, 8, font, INK);
-        const len = ((W - labelW - 30) * n) / max;
-        page.drawRectangle({ x: M + labelW, y: y - 1, width: Math.max(2, len), height: 7, color: OC.bloqueada });
-        textRight(String(n), M + W, y, 8, bold, INK);
-        y -= 13;
-      }
-      if (deps.length > 12) {
-        text(`Y ${deps.length - 12} dependencias más.`, M, y, 7.5, italic, MUTED);
-        y -= 11;
-      }
-    }
-  }
-
-  // ---------- Tareas ----------
+  // ---------- Proyectos ----------
   const taskItem = (r: DashRow, groupedByStatus: boolean) => {
     const inner = W - 12;
     const late = r.daysLate > 0 ? days(r.daysLate) : "";
@@ -647,11 +625,11 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
     );
     const statusW = font.widthOfTextAtSize(status, 7.5);
     const titleLines = wrap(r.title, bold, 8.5, inner - (statusW ? statusW + 12 : 0));
-    const meta = [moduleOf(r), r.project, r.client].filter(Boolean).join(" · ");
+    const meta = [moduleOf(r), r.client].filter(Boolean).join(" · ");
     const metaLines = meta ? wrap(meta, font, 7.5, inner) : [];
-    const dates = `Fecha compromiso: ${formatDate(r.deadline)}${
-      r.closedAt ? ` · cerrada el ${formatDate(r.closedAt)}` : r.outcome !== "por_vencer" ? " · abierta" : ""
-    }`;
+    const dates = `${r.start ? `Inicio: ${formatDate(r.start)} · ` : ""}Cierre estimado: ${formatDate(r.deadline)}${
+      r.closedAt ? ` · cerrado el ${formatDate(r.closedAt)}` : r.open ? " · abierto" : ""
+    }${r.phase ? ` · ${r.phase}` : ""}`;
     const waitingFor = (r.waitingFor ?? "").trim();
     const waiting = r.waitingSince
       ? `En espera desde el ${formatDate(r.waitingSince)}${waitingFor ? ` · depende de: ${waitingFor}` : ""}`
@@ -689,14 +667,14 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
     [...list].sort((a, b) => ORDER[a.outcome] - ORDER[b.outcome] || a.deadline.localeCompare(b.deadline));
 
   if (teamView) {
-    const follow = monthRows.filter((r) => r.outcome === "vencida" || r.outcome === "tarde" || r.outcome === "bloqueada");
+    const follow = monthRows.filter((r) => r.outcome === "vencida" || r.outcome === "tarde");
     section(
-      "Tareas que requieren seguimiento",
-      "Vencidas, con retraso y en espera de terceros del mes, por persona. El detalle completo de cada colaborador está en su reporte individual.",
+      "Proyectos retrasados",
+      "Vencidos (siguen abiertos después de su fecha) y cerrados con retraso en el mes, por persona. El detalle completo de cada colaborador está en su reporte individual.",
       40
     );
     if (follow.length === 0) {
-      text("Sin tareas vencidas, con retraso ni en espera de terceros en el periodo.", M, y, 8.5, italic, MUTED);
+      text("Sin proyectos vencidos ni con retraso en el periodo.", M, y, 8.5, italic, MUTED);
       y -= 12;
     }
     for (const p of people) {
@@ -709,18 +687,18 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
       for (const r of list) taskItem(r, false);
     }
   } else {
-    section("Tareas del mes", "Todas las tareas con fecha compromiso en el mes; primero las que requieren seguimiento.", 40);
+    section("Proyectos del mes", "Todos los proyectos con fecha estimada de cierre en el mes; primero los que requieren seguimiento.", 40);
     if (monthRows.length === 0) {
-      text("Sin tareas en este periodo.", M, y, 8.5, italic, MUTED);
+      text("Sin proyectos en este periodo.", M, y, 8.5, italic, MUTED);
       y -= 12;
     }
-    for (const o of [...OUTCOMES].sort((a, b) => ORDER[a] - ORDER[b])) {
+    for (const o of [...PROJECT_OUTCOMES].sort((a, b) => ORDER[a] - ORDER[b])) {
       const list = sorted(monthRows.filter((r) => r.outcome === o));
       if (list.length === 0) continue;
       ensure(48);
       y -= 2;
       swatch(M, y - 0.5, o, 7);
-      text(`${OUTCOME_LABEL[o]} (${list.length})`, M + 11, y, 9.5, bold, NAVY);
+      text(`${PROJECT_LABEL[o]} (${list.length})`, M + 11, y, 9.5, bold, NAVY);
       y -= 13;
       for (const r of list) taskItem(r, true);
     }
@@ -731,25 +709,27 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
   const method: [string, string][] = [
     [
       "Indicador",
-      "Cumplimiento a tiempo = tareas cerradas en o antes de su fecha compromiso ÷ (cerradas a tiempo + cerradas con retraso + vencidas sin cerrar).",
+      "Se mide por proyectos, ya no por tareas. Cumplimiento a tiempo = proyectos cerrados en o antes de su fecha estimada de cierre ÷ (cerrados a tiempo + cerrados con retraso + vencidos sin cerrar).",
     ],
     [
-      "Periodo",
-      "Cada tarea pertenece al mes de su fecha compromiso. Las tareas en plazo se muestran como carga del mes y se evalúan al llegar su fecha.",
+      "Con retraso y vencido",
+      "Con retraso: el proyecto ya se cerró, pero después de su fecha. Vencido: ya pasó su fecha y sigue abierto. En plazo: sigue abierto y aún no llega su fecha.",
     ],
     [
-      "Fecha compromiso",
-      "La que asigna el proceso del CRM, con al menos un día hábil desde la asignación. Los vencimientos en fin de semana se recorren al siguiente día hábil. Si cambia la fecha del evento, la fecha compromiso se recalcula; en tareas propias aplica la fecha vigente.",
+      "Cuándo se cierra cada proyecto",
+      "Capacitación: al enviar los entregables (manual, constancias, insignias, DC-3, encuesta e informe); de ahí pasa a seguimiento. Consultoría: al enviar los entregables finales. Reclutamiento: con «Ingreso confirmado»; de ahí entra en seguimiento. Psicometría: al entregar el último reporte. El seguimiento no cuenta para el indicador.",
     ],
     [
-      "Dependencias externas",
-      'Las tareas registradas como "En espera" (Mis tareas → Avance) antes de su vencimiento se reportan por separado y no se consideran en el porcentaje.',
+      "Fecha estimada de cierre",
+      `Capacitación y team building: ${TRAINING_CLOSE_DAYS} días hábiles después de la última sesión. Psicometría: ${PSYCHOMETRIC_DELIVERY_DAYS} días hábiles después de la fecha de inicio. Consultoría: se captura al dar de alta el proyecto. Reclutamiento: la captura el reclutador. Los vencimientos en fin de semana se recorren al siguiente día hábil.`,
     ],
     [
-      "Exclusiones",
-      `Tareas canceladas, eliminadas o marcadas "No aplica", de proyectos en pausa o cerrados, y pendientes previos al inicio de la medición${
-        startedOn ? ` (${formatDate(startedOn)})` : ""
-      }. El tiempo registrado no forma parte de este indicador.`,
+      "Periodo y exclusiones",
+      `Cada proyecto pertenece al mes de su fecha estimada de cierre. No entran los cancelados, los pausados, las propuestas ni los que debían cerrarse antes del ${formatDate(PROJECTS_START)}, cuando empezó la medición por proyectos.`,
+    ],
+    [
+      "Tareas por semana",
+      "Es la única gráfica que sigue por tareas: muestra la carga de tareas del mes según su fecha compromiso.",
     ],
   ];
   for (const [label, body] of method) {
@@ -762,7 +742,7 @@ export async function buildProductivityPdf(input: ProductivityReportInput): Prom
   if (excludedCount > 0) {
     y -= 2;
     paragraph(
-      `${excludedCount} ${excludedCount === 1 ? "tarea del periodo no se considera" : "tareas del periodo no se consideran"} en el indicador por las exclusiones anteriores.`,
+      `${excludedCount} ${excludedCount === 1 ? "proyecto del periodo no se considera" : "proyectos del periodo no se consideran"} en el indicador por las exclusiones anteriores.`,
       7.5,
       italic,
       MUTED

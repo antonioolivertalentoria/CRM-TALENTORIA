@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { ProjectDates } from "@/components/ProjectDates";
+import { consultingProject } from "@/lib/projects";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { canSeeConsulting } from "@/lib/consulting-access";
@@ -192,6 +194,11 @@ export default async function ConsultingDetailPage({
         </div>
       </header>
 
+      <ProjectDates
+        project={consultingProject(project as unknown as Record<string, unknown> & { clients: { company: string } })}
+        hint="Las fechas se capturan desde el alta y se pueden ajustar abajo, en Información general. El proyecto se cierra al enviar los entregables finales."
+      />
+
       {/* Información general */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">
@@ -213,6 +220,16 @@ export default async function ConsultingDetailPage({
           <div>
             <p className="text-xs font-semibold text-slate-400" title="Nombres separados por coma; reciben las invitaciones de calendario">Equipo consultor</p>
             <EditableField value={project.team} onSave={save("team")} placeholder="Nombres separados por coma" suggestions={suggestions} />
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-slate-400">Fecha de inicio</p>
+            <EditableField value={project.start_date ?? ""} type="date" onSave={save("start_date")} />
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-slate-400" title="Con esta fecha el CRM sabe si el proyecto va a tiempo o retrasado">
+              Fecha estimada de cierre
+            </p>
+            <EditableField value={project.estimated_close ?? ""} type="date" onSave={save("estimated_close")} />
           </div>
           <div>
             <p className="text-xs font-semibold text-slate-400">Fecha de autorización</p>

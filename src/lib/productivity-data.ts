@@ -1,9 +1,13 @@
 import { isDemoMode } from "@/lib/demo/mock";
 import { addDays } from "@/lib/format";
+import { projectDaysLate, projectOutcome } from "@/lib/projects";
+import { loadProjectTracking, loadProjects } from "@/lib/projects-data";
 import {
   NO_ASSIGNEE,
   OUTCOMES,
   PRODUCTIVITY_FULL_ACCESS,
+  PROJECT_OUTCOMES,
+  monthOf,
   addMonths,
   daysLate,
   effectiveDeadline,
@@ -18,8 +22,10 @@ import {
 } from "@/lib/productivity";
 
 /**
- * Lectura de la bitácora para /productividad y su reporte en PDF: así los
- * dos muestran exactamente las mismas cifras. RLS ya limita lo que cada
+ * Lectura para /productividad y su reporte en PDF: así los dos muestran
+ * exactamente las mismas cifras. Desde el 04-dic-2026 el indicador sale de
+ * los PROYECTOS (`rows`); la bitácora de tareas (`taskRows`) solo alimenta
+ * la gráfica "Tareas por semana". RLS ya limita lo que cada
  * quien puede leer; aquí se aplica además la segunda llave (y es lo que
  * filtra en modo demo).
  */
@@ -57,12 +63,19 @@ export type ProductivityData = {
   seesAll: boolean;
   /** Nombre (perfil) de quien consulta. */
   me: string;
-  /** Personas con tareas, en orden alfabético; "Sin responsable" al final. */
+  /** Personas con proyectos o tareas, en orden alfabético; "Sin responsable" al final. */
   people: string[];
+  /** Proyectos ya clasificados (a tiempo, con retraso, vencidos, en plazo). */
   rows: DashRow[];
+  /** Tareas de la bitácora: solo para la gráfica "Tareas por semana". */
+  taskRows: DashRow[];
+  /** Proyectos abiertos sin fecha estimada de cierre (hay que capturarla). */
+  undated: { key: string; title: string; module: string; person: string; href: string }[];
+  /** Migración 030 corrida (comentarios y alertas por proyecto). */
+  projectsReady: boolean;
   agreements: (PersonAgreement & { period: string })[];
   agreementsReady: boolean;
-  /** Tareas del periodo que no entran al indicador (para la nota al pie). */
+  /** Proyectos del periodo que no entran al indicador (para la nota al pie). */
   excluded: { person: string; module: string }[];
   /** Fecha de la primera anotación de la bitácora (inicio de la medición). */
   startedOn: string | null;
@@ -84,7 +97,7 @@ export async function loadProductivity(
   const from = addDays(`${months[0]}-01`, -3);
   const to = `${addMonths(period, 1)}-01`;
 
-  const [{ rows: allRows, error: readError }, { data: profilesData }, agreementsRes, { data: firstData }] = await Promise.all([
+  const [{ rows: allRows, error: readError }, { data: profilesData }, agreementsRes, { data: firstData }, projects, tracking] = await Promise.all([
     readRows(supabase, from, to),
     supabase.from("profiles").select("id, full_name, email"),
     supabase
@@ -92,6 +105,8 @@ export async function loadProductivity(
       .select("period, person, body, target_pct, updated_by, updated_at, acknowledged_at")
       .in("period", months),
     supabase.from("task_ledger").select("first_seen").order("first_seen").limit(1),
+    loadProjects(supabase),
+    loadProjectTracking(supabase),
   ]);
 
   const profiles = (profilesData ?? []) as { id: string; full_name: string; email: string }[];
@@ -107,18 +122,15 @@ export async function loadProductivity(
   // RLS ya filtra; esto es la segunda llave (y lo que aplica en modo demo)
   const visible = seesAll ? allRows : allRows.filter((r) => r.assignee === me);
 
-  const rows: DashRow[] = [];
-  const excluded: { person: string; module: string }[] = [];
+  // ---- Tareas (bitácora): solo para "Tareas por semana" ----
+  const taskRows: DashRow[] = [];
   for (const r of visible) {
     const p = periodOfRow(r);
     if (!p || !r.deadline) continue;
     const o = outcomeOf(r, today);
-    if (!(OUTCOMES as string[]).includes(o)) {
-      if (p === period) excluded.push({ person: personOf(r), module: r.module || "Otros" });
-      continue;
-    }
+    if (!(OUTCOMES as string[]).includes(o)) continue;
     const person = personOf(r);
-    rows.push({
+    taskRows.push({
       key: r.task_key,
       title: r.title,
       module: r.module,
@@ -141,13 +153,76 @@ export async function loadProductivity(
     });
   }
 
+  // ---- Proyectos: de aquí sale el indicador ----
+  const rows: DashRow[] = [];
+  const excluded: { person: string; module: string }[] = [];
+  const undated: ProductivityData["undated"] = [];
+  for (const pr of projects) {
+    const person = pr.owner.trim() || NO_ASSIGNEE;
+    if (!seesAll && pr.owner !== me) continue;
+    const o = projectOutcome(pr, today);
+    if (o === "sin_fecha") {
+      undated.push({ key: pr.key, title: pr.name, module: pr.division, person, href: pr.href });
+      continue;
+    }
+    if (!pr.due) continue;
+    const deadline = effectiveDeadline(pr.due);
+    const p = monthOf(deadline);
+    if (!months.includes(p)) continue;
+    if (!(PROJECT_OUTCOMES as string[]).includes(o)) {
+      // Cancelados y pausados no son "proyectos del mes"; los previos a la medición sí se avisan
+      if (p === period && o === "previa") excluded.push({ person, module: pr.division });
+      continue;
+    }
+    const track = tracking.byKey.get(pr.key);
+    rows.push({
+      key: pr.key,
+      title: pr.name,
+      module: pr.division,
+      project: "",
+      client: pr.client,
+      person,
+      href: pr.href,
+      period: p,
+      deadline,
+      closedAt: pr.state === "cerrado" ? pr.closedAt : null,
+      open: pr.state === "abierto",
+      outcome: o as DashOutcome,
+      daysLate: o === "tarde" || o === "vencida" ? projectDaysLate(pr, today) : 0,
+      waitingFor: "",
+      waitingSince: null,
+      context: track?.context ?? "",
+      contextBy: track?.context_by ?? "",
+      contextAt: track?.context_at ?? null,
+      canComment: tracking.ready && (pr.owner === me || (seesAll && !teamNames.has(pr.owner))),
+      start: pr.start,
+      phase: pr.phase,
+    });
+  }
+  rows.sort((a, b) => a.deadline.localeCompare(b.deadline));
+
   // Personas en orden alfabético; "Sin responsable" al final
   const people = seesAll
-    ? [...new Set(rows.map((r) => r.person))].sort((a, b) =>
+    ? [...new Set([...rows, ...taskRows].map((r) => r.person))].sort((a, b) =>
         a === NO_ASSIGNEE ? 1 : b === NO_ASSIGNEE ? -1 : a.localeCompare(b, "es")
       )
     : [me];
 
-  return { months, seesAll, me, people, rows, agreements, agreementsReady, excluded, startedOn, directionNames, readError };
+  return {
+    months,
+    seesAll,
+    me,
+    people,
+    rows,
+    taskRows,
+    undated,
+    projectsReady: tracking.ready,
+    agreements,
+    agreementsReady,
+    excluded,
+    startedOn,
+    directionNames,
+    readError,
+  };
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

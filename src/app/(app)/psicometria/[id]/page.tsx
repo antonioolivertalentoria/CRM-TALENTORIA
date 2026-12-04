@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { ProjectDates } from "@/components/ProjectDates";
+import { PSYCHOMETRIC_DELIVERY_DAYS, psychometricDue, psychometricProject } from "@/lib/projects";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { canSeePsychometrics } from "@/lib/psychometrics-access";
@@ -132,6 +134,12 @@ export default async function PsychometricDetailPage({
         </div>
       </header>
 
+      <ProjectDates
+        project={psychometricProject({ ...(request as unknown as Record<string, unknown>), people, clients: request.clients })}
+        dueLabel="Límite de entrega"
+        hint={`La fecha límite de entrega se calcula sola: ${PSYCHOMETRIC_DELIVERY_DAYS} días hábiles después de la fecha de inicio. La solicitud se cierra al entregar el último reporte.`}
+      />
+
       {/* Datos de la solicitud */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">
@@ -147,8 +155,16 @@ export default async function PsychometricDetailPage({
             <OwnerSelect value={request.comercial} people={team} onChange={save("comercial")} />
           </div>
           <div>
-            <p className="text-xs font-semibold text-slate-400">Requisición (paso 1)</p>
+            <p className="text-xs font-semibold text-slate-400">Fecha de inicio (requisición, paso 1)</p>
             <EditableField value={request.requisition_at ?? ""} type="date" onSave={save("requisition_at")} />
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-slate-400" title={`${PSYCHOMETRIC_DELIVERY_DAYS} días hábiles después de la fecha de inicio`}>
+              Fecha límite de entrega
+            </p>
+            <p className="py-1 text-sm font-semibold text-slate-700">
+              {formatDate(psychometricDue(request as unknown as Record<string, unknown>))}
+            </p>
           </div>
           <div>
             <p className="text-xs font-semibold text-slate-400" title="Topa el plazo del reporte de cada persona">

@@ -3,6 +3,8 @@
 import { useState, useActionState } from "react";
 import { createVacancyAction } from "@/lib/actions";
 import { VACANCY_MODALITIES } from "@/lib/constants";
+import { formatDate } from "@/lib/format";
+import { TERNA_DAYS, ternaDue } from "@/lib/projects";
 
 const input =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-cyan focus:ring-2 focus:ring-brand-cyan/30";
@@ -24,6 +26,8 @@ export function NewVacancyForm({
 }) {
   const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(createVacancyAction, null);
+  const [requisitionAt, setRequisitionAt] = useState("");
+  const terna = requisitionAt ? ternaDue({ requisition_at: requisitionAt }) : null;
 
   if (!open) {
     return (
@@ -54,9 +58,31 @@ export function NewVacancyForm({
           <label className="mb-1 block text-xs font-semibold text-slate-500">
             Fecha en que el reclutador recibe la requisición
           </label>
-          <input name="requisition_at" type="date" className={input} />
+          <input
+            name="requisition_at"
+            type="date"
+            value={requisitionAt}
+            onChange={(e) => setRequisitionAt(e.target.value)}
+            className={input}
+          />
           <p className="mt-1 text-[11px] text-slate-400">
             Es el inicio de tiempos: desde aquí corren los plazos de 24 y 48 horas.
+          </p>
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-500">Fecha de terna</label>
+          <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-brand-navy">
+            {terna ? formatDate(terna) : "—"}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-400">
+            Se pone sola: {TERNA_DAYS} días hábiles después de la requisición.
+          </p>
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-500">Fecha estimada de cierre</label>
+          <input name="estimated_close" type="date" className={input} />
+          <p className="mt-1 text-[11px] text-slate-400">
+            La pone el reclutador. Si se deja vacía, le queda la tarea de capturarla.
           </p>
         </div>
         <div>

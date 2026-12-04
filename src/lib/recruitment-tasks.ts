@@ -1,4 +1,5 @@
 import { addBusinessDays, addDays, todayISO } from "./format";
+import { ternaDue } from "./projects";
 import type { ComputedTask } from "./tasks";
 import type { Client, RecruitmentCandidate, RecruitmentVacancy } from "./types";
 
@@ -72,6 +73,19 @@ export function computeRecruitmentTasks(vacancies: RecruitmentVacancyFull[]): Co
         details,
         complete,
       });
+
+    // Fecha estimada de cierre (04-dic-2026): la captura el reclutador; sin
+    // ella la vacante no puede decir si va a tiempo o retrasada.
+    if (!v.estimated_close) {
+      push(
+        "cierre_estimado",
+        "Capturar la fecha estimada de cierre de la vacante",
+        v.recruiter,
+        atLeast(addDays(ref, 1), today),
+        { type: "recruitment_field", vacancyId: v.id, field: "estimated_close_pending" },
+        "Se completa capturando la fecha estimada de cierre en la ficha de la vacante."
+      );
+    }
 
     // ---- Arranque: comercial (paso 3; el 2, factura de anticipo, quedó
     // fuera del CRM el 27-oct-2026) ----
@@ -189,7 +203,8 @@ export function computeRecruitmentTasks(vacancies: RecruitmentVacancyFull[]): Co
           "terna",
           `Enviar de 3 a 5 candidatos al cliente${listos ? ` (${listos} listos)` : ""}`,
           v.recruiter,
-          addBusinessDays(searchFrom, 10),
+          // La terna vence 10 días hábiles después de la requisición (04-dic-2026)
+          ternaDue(v) ?? addBusinessDays(searchFrom, 10),
           { type: "recruitment_stamp", vacancyId: v.id, field: "candidates_sent_at" },
           "Al palomearla se registra hoy como fecha de envío de la terna."
         );

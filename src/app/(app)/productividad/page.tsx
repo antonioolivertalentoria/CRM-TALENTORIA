@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { syncTaskLedger } from "@/lib/task-ledger";
 import { ProductivityDashboard } from "@/components/ProductivityDashboard";
 import { formatDate } from "@/lib/format";
+import { PROJECTS_START, PSYCHOMETRIC_DELIVERY_DAYS, TRAINING_CLOSE_DAYS } from "@/lib/projects";
 import { addMonths, mexicoToday, monthOf, periodLabel } from "@/lib/productivity";
 import { loadProductivity, resolvePeriod } from "@/lib/productivity-data";
 
@@ -26,8 +27,22 @@ export default async function ProductivityPage({
   // Antes de leer, la bitácora se pone al día (con la llave de servicio)
   const sync = await syncTaskLedger();
 
-  const { months, seesAll, me, people, rows, agreements, agreementsReady, excluded, startedOn, directionNames, readError } =
-    await loadProductivity(supabase, user, period, today);
+  const {
+    months,
+    seesAll,
+    me,
+    people,
+    rows,
+    taskRows,
+    undated,
+    projectsReady,
+    agreements,
+    agreementsReady,
+    excluded,
+    startedOn,
+    directionNames,
+    readError,
+  } = await loadProductivity(supabase, user, period, today);
 
   // Pestañas de meses: desde que arrancó la medición (máximo 6 hacia atrás)
   const firstMonth = startedOn ? monthOf(startedOn) : current;
@@ -44,9 +59,9 @@ export default async function ProductivityPage({
         <div>
           <h1 className="text-2xl font-bold text-brand-navy">Productividad</h1>
           <p className="max-w-3xl text-sm text-slate-500">
-            Cumplimiento de las tareas que generan los procesos del CRM (capacitaciones, team buildings, consultoría,
-            reclutamiento, psicometría, marketing y tareas propias), por persona, proceso y mes. La metodología está al final de la
-            página.
+            Qué proyectos van a tiempo y cuáles retrasados (capacitaciones, team buildings, consultoría, reclutamiento y
+            psicometría), por persona, división y mes. Un proyecto es, por ejemplo, una capacitación o un reclutamiento. La
+            metodología está al final de la página.
           </p>
         </div>
         <nav className="flex flex-wrap gap-2" aria-label="Mes">
@@ -79,8 +94,17 @@ export default async function ProductivityPage({
         )
       )}
 
+      {!projectsReady && !migrationMissing && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800">
+          Falta correr la <strong>migración 030</strong> (fechas de proyecto y alertas) en la base: mientras tanto no se
+          guardan las fechas de cierre ni los comentarios por proyecto.
+        </div>
+      )}
+
       <ProductivityDashboard
         rows={rows}
+        taskRows={taskRows}
+        undated={undated}
         months={months}
         period={period}
         seesAll={seesAll}
@@ -97,45 +121,61 @@ export default async function ProductivityPage({
           <div>
             <dt className="font-semibold text-slate-700">Indicador</dt>
             <dd className="text-slate-600">
-              Cumplimiento a tiempo = tareas cerradas en o antes de su fecha compromiso ÷ (cerradas a tiempo + cerradas con
-              retraso + vencidas sin cerrar).
+              Se mide por proyectos, ya no por tareas. Cumplimiento a tiempo = proyectos cerrados en o antes de su fecha
+              estimada de cierre ÷ (cerrados a tiempo + cerrados con retraso + vencidos sin cerrar).
             </dd>
           </div>
           <div>
-            <dt className="font-semibold text-slate-700">Periodo</dt>
+            <dt className="font-semibold text-slate-700">Con retraso y vencido</dt>
             <dd className="text-slate-600">
-              Cada tarea pertenece al mes de su fecha compromiso. Las tareas en plazo se muestran como carga del mes y se
-              evalúan al llegar su fecha.
+              <strong>Con retraso</strong>: el proyecto ya se cerró, pero después de su fecha. <strong>Vencido</strong>: ya
+              pasó su fecha y sigue abierto. <strong>En plazo</strong>: sigue abierto y aún no llega su fecha.
             </dd>
           </div>
           <div>
-            <dt className="font-semibold text-slate-700">Fecha compromiso</dt>
+            <dt className="font-semibold text-slate-700">Cuándo se cierra cada proyecto</dt>
             <dd className="text-slate-600">
-              La que asigna el proceso del CRM, con al menos un día hábil desde la asignación. Los vencimientos en fin de
-              semana se recorren al siguiente día hábil. Si cambia la fecha del evento, la fecha compromiso se recalcula; en
-              tareas propias aplica la fecha vigente.
+              Capacitación: al enviar los entregables (manual, constancias, insignias, DC-3, encuesta e informe); de ahí
+              pasa a seguimiento. Consultoría: al enviar los entregables finales. Reclutamiento: con «Ingreso confirmado»;
+              de ahí entra en seguimiento. Psicometría: al entregar el último reporte. El seguimiento ya no cuenta para el
+              indicador.
             </dd>
           </div>
           <div>
-            <dt className="font-semibold text-slate-700">Dependencias externas</dt>
+            <dt className="font-semibold text-slate-700">Fecha estimada de cierre</dt>
             <dd className="text-slate-600">
-              Las tareas registradas como &quot;En espera&quot; (Mis tareas → Avance) antes de su vencimiento se reportan
-              por separado y no se consideran en el porcentaje.
+              Capacitación y team building: {TRAINING_CLOSE_DAYS} días hábiles después de la última sesión. Psicometría:{" "}
+              {PSYCHOMETRIC_DELIVERY_DAYS} días hábiles después de la fecha de inicio. Consultoría: se captura al dar de
+              alta el proyecto. Reclutamiento: la captura el reclutador. Los vencimientos en fin de semana se recorren al
+              siguiente día hábil.
             </dd>
           </div>
           <div>
-            <dt className="font-semibold text-slate-700">Exclusiones</dt>
+            <dt className="font-semibold text-slate-700">Periodo y exclusiones</dt>
             <dd className="text-slate-600">
-              Tareas canceladas, eliminadas o marcadas &quot;No aplica&quot;, de proyectos en pausa o cerrados, y pendientes
-              previos al inicio de la medición{startedOn ? ` (${formatDate(startedOn)})` : ""}. El tiempo registrado no
-              forma parte de este indicador.
+              Cada proyecto pertenece al mes de su fecha estimada de cierre. No entran los cancelados, los pausados, las
+              propuestas ni los que debían cerrarse antes del {formatDate(PROJECTS_START)}, cuando empezó la medición por
+              proyectos.
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-slate-700">Alertas</dt>
+            <dd className="text-slate-600">
+              Cuando un proyecto pasa su fecha y sigue abierto, la alerta aparece en su ficha y en el tablero, y sale un
+              correo (una sola vez) a Paola y a quien lleva el proyecto.
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-slate-700">Tareas por semana</dt>
+            <dd className="text-slate-600">
+              Es la única gráfica que sigue por tareas: muestra la carga de tareas del mes según su fecha compromiso.
             </dd>
           </div>
           <div>
             <dt className="font-semibold text-slate-700">Acuerdos y comentarios</dt>
             <dd className="text-slate-600">
-              Los acuerdos de cada mes se registran por persona y cada colaborador confirma su recepción. El responsable de
-              una tarea con retraso puede documentar el contexto en su comentario.
+              Los acuerdos de cada mes se registran por persona y cada colaborador confirma su recepción. Quien lleva un
+              proyecto con retraso o vencido puede documentar el contexto en su comentario.
             </dd>
           </div>
           <div>

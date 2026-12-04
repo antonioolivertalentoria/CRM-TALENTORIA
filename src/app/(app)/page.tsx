@@ -6,15 +6,22 @@ import { updateTrainingField } from "@/lib/actions";
 import { formatDate, formatTime, todayISO } from "@/lib/format";
 import { ZoneNote } from "@/components/ZoneTime";
 import type { ActivityEvent, TrainingWithSessions, Session } from "@/lib/types";
+import { effectiveDeadline, mexicoToday } from "@/lib/productivity";
+import { DIVISION_CONSULTING, DIVISION_PSYCHOMETRICS, DIVISION_RECRUITMENT } from "@/lib/projects";
+import { loadProjects, overdueProjects } from "@/lib/projects-data";
+import { canSeeConsulting } from "@/lib/consulting-access";
+import { canSeeRecruitment } from "@/lib/recruitment-access";
+import { canSeePsychometrics } from "@/lib/psychometrics-access";
 
 export const dynamic = "force-dynamic";
 
-const GROUP_ORDER = ["En curso", "Confirmada", "Propuesta", "Finalizada", "Cancelada"];
+const GROUP_ORDER = ["En curso", "Confirmada", "Propuesta", "En seguimiento", "Finalizada", "Cancelada"];
 
 const GROUP_ACCENT: Record<string, string> = {
   "En curso": "border-l-brand-cyan",
   Confirmada: "border-l-cyan-500",
   Propuesta: "border-l-slate-400",
+  "En seguimiento": "border-l-teal-500",
   Finalizada: "border-l-emerald-500",
   Cancelada: "border-l-red-400",
 };
@@ -54,7 +61,7 @@ function nextSession(sessions: Session[]): Session | null {
 
 export default async function DashboardPage() {
   const supabase = await createClient();
-  const [{ data }, { data: activityData }] = await Promise.all([
+  const [{ data }, { data: activityData }, projects, { data: auth }] = await Promise.all([
     supabase
       .from("trainings")
       .select("*, clients(id, company), sessions(*)")
@@ -66,7 +73,20 @@ export default async function DashboardPage() {
       .select("*")
       .order("created_at", { ascending: false })
       .limit(12),
+    loadProjects(supabase),
+    supabase.auth.getUser(),
   ]);
+
+  // Proyectos vencidos (pasó su fecha estimada de cierre y siguen abiertos),
+  // de todas las divisiones que esta persona puede ver. La alerta se queda
+  // aquí hasta que el proyecto se cierra.
+  const email = auth?.user?.email ?? "";
+  const overdue = overdueProjects(projects, mexicoToday()).filter(
+    (p) =>
+      (p.division !== DIVISION_CONSULTING || canSeeConsulting(email)) &&
+      (p.division !== DIVISION_RECRUITMENT || canSeeRecruitment(email)) &&
+      (p.division !== DIVISION_PSYCHOMETRICS || canSeePsychometrics(email))
+  );
   const activity = (activityData ?? []) as unknown as ActivityEvent[];
 
   const trainings = (data ?? []) as unknown as TrainingWithSessions[];
@@ -110,6 +130,42 @@ export default async function DashboardPage() {
           + Nueva capacitación
         </Link>
       </header>
+
+      {/* Proyectos vencidos */}
+      {overdue.length > 0 && (
+        <section className="rounded-xl border border-red-300 bg-red-50 p-4 shadow-sm" role="alert">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-bold text-red-700">
+              ⚠ {overdue.length === 1 ? "1 proyecto vencido" : `${overdue.length} proyectos vencidos`}
+            </h2>
+            <Link href="/productividad" className="text-xs font-semibold text-red-700 underline">
+              Ver en Productividad
+            </Link>
+          </div>
+          <p className="mb-3 text-sm text-slate-600">
+            Ya pasó su fecha estimada de cierre y siguen abiertos. La alerta se quita cuando el proyecto se cierra.
+          </p>
+          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {overdue.map((p) => (
+              <li key={p.key}>
+                <Link
+                  href={p.href}
+                  className="block h-full rounded-lg border border-red-200 bg-white p-3 transition hover:border-red-400 hover:shadow"
+                >
+                  <p className="text-xs font-semibold text-red-700">
+                    Debía cerrarse el {formatDate(effectiveDeadline(p.due as string))} · {p.daysLate}{" "}
+                    {p.daysLate === 1 ? "día hábil" : "días hábiles"} de atraso
+                  </p>
+                  <p className="mt-1 font-semibold text-brand-navy">{p.name}</p>
+                  <p className="text-xs text-slate-500">
+                    {[p.division, p.client, p.owner ? `Lo lleva ${p.owner}` : ""].filter(Boolean).join(" · ")}
+                  </p>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Próximas sesiones */}
       {upcoming.length > 0 && (

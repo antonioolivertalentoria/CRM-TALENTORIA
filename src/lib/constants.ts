@@ -12,6 +12,9 @@ export const TRAINING_STATUSES = [
   "Propuesta",
   "Confirmada",
   "En curso",
+  // Ya se enviaron los entregables: el proyecto está cerrado y solo
+  // quedan los seguimientos de los días 20 y 30 (04-dic-2026).
+  "En seguimiento",
   "Finalizada",
   "Cancelada",
 ] as const;
@@ -57,6 +60,7 @@ export const STATUS_COLORS: Record<string, string> = {
   Programada: "bg-amber-400",
   Confirmada: "bg-cyan-500",
   "En curso": "bg-brand-cyan",
+  "En seguimiento": "bg-teal-500",
   "En proceso": "bg-amber-400",
   "Por revisar": "bg-violet-500",
   Impartida: "bg-emerald-500",
@@ -121,44 +125,13 @@ export const CONSULTING_DEFAULT_OWNER = "Carolina García";
 
 // Capacitaciones y team buildings (Oli, 25-nov-2026): Pao activa el
 // proyecto y lleva TODA la logística (mensajes, listas, envíos, encuestas,
-// pedidos a América, seguimientos), así que es la responsable por default.
+// seguimientos), así que es la responsable por default.
 // Oli solo hace el contenido (PPT, manuales e informe de la encuesta): sube
 // la liga y Pao lo envía.
 // Nombres cortos en el CRM desde el 25-nov-2026 (antes "Daysi Paola Olmedo
 // Contreras" y "América Nohema Díaz Carrera").
 export const LOGISTICS_OWNER = "Paola";
 export const CONTENT_OWNER = "Antonio Oliver";
-
-// ---------------- Pedidos de constancias, DC-3 y gafetes (migración 029) ----------------
-// Desde el 09-nov-2026 quien lleva el proyecto los PIDE, América los HACE
-// y se los ENTREGA, y quien pidió los ENVÍA al cliente.
-
-/** Quien hace los documentos (nombre tal cual está en su perfil). */
-export const DOCUMENTS_MAKER = "América";
-
-export const DOC_TYPES = ["Constancias", "DC-3", "Gafetes"] as const;
-
-export const DOC_ORDER_STATUSES = ["Pedida", "Realizada", "Entregada"] as const;
-
-/** El paso de "enviar al cliente" de cada documento en el checklist de capacitaciones. */
-export const DOC_SEND_FIELD: Record<string, string> = {
-  Constancias: "envio_constancias",
-  "DC-3": "envio_dc3",
-};
-
-/**
- * Cursos que terminaron antes de esta fecha siguen con el proceso de
- * antes (solo "Enviar constancias"); los demás arrancan pidiéndolas.
- */
-export const DOC_ORDERS_START = "2026-11-09";
-
-/** Colores propios (Realizada y Entregada ya tienen otro color en consultoría y psicometría). */
-export const DOC_STATUS_COLORS: Record<string, string> = {
-  Pedida: "bg-amber-400",
-  Realizada: "bg-violet-500",
-  Entregada: "bg-cyan-500",
-  Enviada: "bg-emerald-500",
-};
 
 /** "Antonio Oliver" → "Antonio" (para títulos cortos). */
 export function firstName(fullName: string): string {

@@ -3,7 +3,8 @@
 import { useState, useActionState } from "react";
 import { createPsychometricRequestAction } from "@/lib/actions";
 import { PSYCHOMETRIC_REPORT_TYPES, PSYCHOMETRICS_OWNER, COMMERCIAL_OWNER } from "@/lib/constants";
-import { todayISO } from "@/lib/format";
+import { formatDate, todayISO } from "@/lib/format";
+import { PSYCHOMETRIC_DELIVERY_DAYS, psychometricDue } from "@/lib/projects";
 
 const input =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-cyan focus:ring-2 focus:ring-brand-cyan/30";
@@ -23,6 +24,8 @@ export function NewPsychometricForm({
 }) {
   const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(createPsychometricRequestAction, null);
+  const [startDate, setStartDate] = useState(todayISO());
+  const deliveryLimit = startDate ? psychometricDue({ requisition_at: startDate }) : null;
 
   if (!open) {
     return (
@@ -71,10 +74,26 @@ export function NewPsychometricForm({
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-500">
-            Fecha en que llegó la requisición
+            Fecha de inicio (llegó la requisición) *
           </label>
-          <input name="requisition_at" type="date" defaultValue={todayISO()} className={input} />
+          <input
+            name="requisition_at"
+            type="date"
+            required
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className={input}
+          />
           <p className="mt-1 text-[11px] text-slate-400">Desde aquí corren los plazos del mapa.</p>
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-500">Fecha límite de entrega</label>
+          <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-brand-navy">
+            {deliveryLimit ? formatDate(deliveryLimit) : "—"}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-400">
+            Se calcula sola: {PSYCHOMETRIC_DELIVERY_DAYS} días hábiles después de la fecha de inicio.
+          </p>
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-500">

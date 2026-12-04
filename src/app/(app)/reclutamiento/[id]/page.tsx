@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { ProjectDates } from "@/components/ProjectDates";
+import { TERNA_DAYS, ternaDue, vacancyProject } from "@/lib/projects";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { canSeeRecruitment } from "@/lib/recruitment-access";
@@ -177,6 +179,11 @@ export default async function VacancyDetailPage({
         </div>
       </header>
 
+      <ProjectDates
+        project={vacancyProject(vacancy as unknown as Record<string, unknown> & { clients: { company: string } })}
+        hint="El cierre estimado lo captura el reclutador (abajo, en las fechas del proceso). El reclutamiento se cierra con «Ingreso confirmado»; de ahí entra en seguimiento."
+      />
+
       {/* Información de la vacante */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">
@@ -273,6 +280,18 @@ export default async function VacancyDetailPage({
             <p className="mt-1 text-[11px] text-slate-400">Inicio de tiempos del proceso.</p>
           </div>
           <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-3">
+            <p className="mb-2 text-xs font-bold text-brand-navy">🎯 Fecha estimada de cierre</p>
+            <EditableField value={vacancy.estimated_close ?? ""} type="date" onSave={save("estimated_close")} />
+            <p className="mt-1 text-[11px] text-slate-400">La pone el reclutador. Con ella se sabe si la vacante va a tiempo.</p>
+          </div>
+          <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-3">
+            <p className="mb-2 text-xs font-bold text-brand-navy">📅 Fecha de terna</p>
+            <p className="text-sm font-semibold text-slate-700">{formatDate(ternaDue(vacancy as unknown as Record<string, unknown>))}</p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              Se pone sola: {TERNA_DAYS} días hábiles después de la requisición.
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-3">
             <p className="mb-2 text-xs font-bold text-brand-navy">🗓️ Reunión de levantamiento (paso 6)</p>
             <EditableField
               value={vacancy.profile_meeting_date ?? ""}
@@ -307,7 +326,7 @@ export default async function VacancyDetailPage({
               type="date"
               onSave={save("candidates_sent_at")}
             />
-            <p className="mt-1 text-[11px] text-slate-400">De 8 a 10 días hábiles desde la publicación.</p>
+            <p className="mt-1 text-[11px] text-slate-400">Día en que de verdad se envió la terna al cliente.</p>
           </div>
           <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-3">
             <p className="mb-2 text-xs font-bold text-brand-navy">🎯 Fecha de ingreso (paso 20)</p>

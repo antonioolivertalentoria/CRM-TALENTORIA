@@ -7,7 +7,7 @@ import type { Client, Session, Training, TrainingRequest } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const GROUP_ORDER = ["En curso", "Confirmada", "Propuesta", "Finalizada", "Cancelada"];
+const GROUP_ORDER = ["En curso", "Confirmada", "Propuesta", "En seguimiento", "Finalizada", "Cancelada"];
 
 type TBRow = Training & {
   clients: Pick<Client, "id" | "company"> | null;

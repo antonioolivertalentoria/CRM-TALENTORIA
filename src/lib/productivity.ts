@@ -2,6 +2,13 @@ import { addBusinessDays, addDays } from "./format";
 import { TEAM_TZ } from "./timezones";
 
 /**
+ * DESDE EL 04-DIC-2026 EL INDICADOR SE MIDE POR PROYECTOS, no por tareas
+ * (decisión de dirección): ver lib/projects.ts. Un proyecto va "a tiempo"
+ * si se cerró en su fecha estimada de cierre o antes, "con retraso" si se
+ * cerró después y "vencido" si ya pasó su fecha y sigue abierto. Ya no
+ * existe "en espera de terceros" en el indicador. La bitácora de tareas de
+ * este archivo sigue viva solo para la gráfica "Tareas por semana".
+ *
  * Indicador de cumplimiento (reporte de productividad, oct-2026).
  *
  * Mide si las tareas que generan los procesos del CRM se cierran en su
@@ -263,6 +270,17 @@ export const OUTCOME_COLOR: Record<DashOutcome, string> = {
   por_vencer: "#e1e0d9",
 };
 
+/** Estados de un proyecto (sin "en espera de terceros": eso era de tareas). */
+export const PROJECT_OUTCOMES: DashOutcome[] = ["a_tiempo", "tarde", "vencida", "por_vencer"];
+
+export const PROJECT_LABEL: Record<DashOutcome, string> = {
+  a_tiempo: "A tiempo",
+  tarde: "Con retraso",
+  bloqueada: "En espera",
+  vencida: "Vencidos",
+  por_vencer: "En plazo",
+};
+
 export type Counts = Record<DashOutcome, number>;
 
 export function emptyCounts(): Counts {
@@ -308,6 +326,9 @@ export type DashRow = {
   contextBy: string;
   contextAt: string | null;
   canComment: boolean;
+  /** Solo en proyectos: fecha de inicio y fase en la que va. */
+  start?: string | null;
+  phase?: string;
 };
 
 export type PersonAgreement = {

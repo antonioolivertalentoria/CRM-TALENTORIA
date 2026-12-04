@@ -5,14 +5,16 @@ import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } f
 import { EditableField } from "@/components/EditableField";
 import {
   acknowledgeAgreementAction,
-  updateLedgerContextAction,
   updatePersonAgreementAction,
+  updateProjectContextAction,
 } from "@/lib/actions";
 import { formatDate } from "@/lib/format";
 import {
   OUTCOMES,
   OUTCOME_COLOR as COLOR,
-  OUTCOME_LABEL as LABEL,
+  OUTCOME_LABEL as TASK_LABEL,
+  PROJECT_LABEL as LABEL,
+  PROJECT_OUTCOMES,
   countRows,
   mexicoDate,
   pctOf,
@@ -27,11 +29,14 @@ import {
 } from "@/lib/productivity";
 
 /**
- * Dashboard de productividad: indicadores, tendencia, carga semanal,
- * desglose por persona y por proceso, dependencias externas, acuerdos del
- * mes por persona y el detalle de tareas. Todo responde a los mismos
- * filtros (persona, proceso y estado). La paleta de estados vive en
- * lib/productivity.ts (la comparte el reporte en PDF).
+ * Dashboard de productividad. Desde el 04-dic-2026 se mide por PROYECTOS
+ * (una capacitación, un reclutamiento, una consultoría…), no por tareas:
+ * indicadores, qué proyectos van a tiempo y cuáles retrasados, tendencia,
+ * desglose por persona y por división, acuerdos del mes por persona y el
+ * detalle de proyectos. Lo único que sigue por tareas es la gráfica
+ * "Tareas por semana". Todo responde a los mismos filtros (persona,
+ * división y estado). La paleta de estados vive en lib/productivity.ts
+ * (la comparte el reporte en PDF).
  */
 
 const LINE = "#16345F"; // navy de la marca: serie única de la tendencia
@@ -61,6 +66,8 @@ function useWidth<T extends HTMLElement>() {
 
 export function ProductivityDashboard({
   rows,
+  taskRows,
+  undated,
   months,
   period,
   seesAll,
@@ -70,7 +77,12 @@ export function ProductivityDashboard({
   agreementsReady,
   excluded,
 }: {
+  /** Proyectos ya clasificados: de aquí sale todo el indicador. */
   rows: DashRow[];
+  /** Tareas de la bitácora: solo para la gráfica "Tareas por semana". */
+  taskRows: DashRow[];
+  /** Proyectos abiertos sin fecha estimada de cierre. */
+  undated: { key: string; title: string; module: string; person: string; href: string }[];
   months: string[];
   period: string;
   seesAll: boolean;
@@ -78,7 +90,7 @@ export function ProductivityDashboard({
   people: string[];
   agreements: (PersonAgreement & { period: string })[];
   agreementsReady: boolean;
-  /** Tareas del periodo que no entran al indicador (para la nota al pie). */
+  /** Proyectos del periodo que no entran al indicador (para la nota al pie). */
   excluded: { person: string; module: string }[];
 }) {
   const [person, setPerson] = useState(seesAll ? "" : me);
@@ -95,11 +107,23 @@ export function ProductivityDashboard({
     [rows, person, module]
   );
   const monthRows = useMemo(() => scoped.filter((r) => r.period === period), [scoped, period]);
+  const taskMonthRows = useMemo(
+    () =>
+      taskRows.filter(
+        (r) => r.period === period && (!person || r.person === person) && (!module || (r.module || "Otros") === module)
+      ),
+    [taskRows, period, person, module]
+  );
+  const undatedScoped = undated.filter((u) => (!person || u.person === person) && (!module || u.module === module));
+  const onTime = monthRows.filter((r) => r.outcome === "a_tiempo" || r.outcome === "por_vencer");
+  const delayed = monthRows
+    .filter((r) => r.outcome === "tarde" || r.outcome === "vencida")
+    .sort((a, b) => b.daysLate - a.daysLate);
   const counts = useMemo(() => countRows(monthRows), [monthRows]);
   const pct = pctOf(counts);
   const prevPeriod = months.length > 1 ? months[months.length - 2] : null;
   const prevPct = prevPeriod ? pctOf(countRows(scoped.filter((r) => r.period === prevPeriod))) : null;
-  const lateRows = monthRows.filter((r) => r.outcome === "tarde" || r.outcome === "vencida");
+  const lateRows = monthRows.filter((r) => r.outcome === "tarde");
   const avgLate = lateRows.length
     ? Math.round((lateRows.reduce((s, r) => s + r.daysLate, 0) / lateRows.length) * 10) / 10
     : null;
@@ -126,16 +150,6 @@ export function ProductivityDashboard({
     label: m,
     counts: countRows(monthRows.filter((r) => (r.module || "Otros") === m)),
   }));
-  const dependencies = (() => {
-    const map = new Map<string, number>();
-    for (const r of monthRows) {
-      if (r.outcome !== "bloqueada") continue;
-      const who = r.waitingFor.trim() || "Sin detalle";
-      map.set(who, (map.get(who) ?? 0) + 1);
-    }
-    return [...map.entries()].sort((a, b) => b[1] - a[1]).map(([label, n]) => ({ label, n }));
-  })();
-
   const excludedCount = excluded.filter((e) => (!person || e.person === person) && (!module || e.module === module)).length;
   const filtered = person || module || outcome;
   const teamView = seesAll && !person;
@@ -162,13 +176,13 @@ export function ProductivityDashboard({
           </label>
         )}
         <label className="text-xs font-semibold text-slate-500">
-          Proceso
+          División
           <select
             value={module}
             onChange={(e) => setModule(e.target.value)}
             className="mt-1 block min-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm font-normal text-slate-700 focus:border-brand-cyan focus:outline-none"
           >
-            <option value="">Todos</option>
+            <option value="">Todas</option>
             {modules.map((m) => (
               <option key={m} value={m}>
                 {m}
@@ -184,7 +198,7 @@ export function ProductivityDashboard({
             className="mt-1 block min-w-44 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm font-normal text-slate-700 focus:border-brand-cyan focus:outline-none"
           >
             <option value="">Todos</option>
-            {OUTCOMES.map((o) => (
+            {PROJECT_OUTCOMES.map((o) => (
               <option key={o} value={o}>
                 {LABEL[o]}
               </option>
@@ -206,7 +220,7 @@ export function ProductivityDashboard({
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3 self-center">
           <p className="text-xs text-slate-400">
-            {person || "Todo el equipo"} · {module || "todos los procesos"} · <span className="capitalize">{periodLabel(period)}</span>
+            {person || "Todo el equipo"} · {module || "todas las divisiones"} · <span className="capitalize">{periodLabel(period)}</span>
           </p>
           <ReportButton period={period} person={person} module={module} />
         </div>
@@ -216,16 +230,24 @@ export function ProductivityDashboard({
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
         <HeroTile pct={pct} prevPct={prevPct} prevLabel={prevPeriod ? shortPeriodLabel(prevPeriod) : ""} counts={counts} target={target} trend={trend} />
         <StatTile
-          label="Tareas del mes"
+          label="Proyectos del mes"
           value={total(counts)}
           note={`${counts.por_vencer} en plazo`}
           active={outcome === ""}
           onClick={() => setOutcome("")}
         />
         <StatTile
+          label={LABEL.a_tiempo}
+          value={counts.a_tiempo}
+          note="Cerrados en su fecha o antes"
+          swatch={COLOR.a_tiempo}
+          active={outcome === "a_tiempo"}
+          onClick={() => setOutcome(outcome === "a_tiempo" ? "" : "a_tiempo")}
+        />
+        <StatTile
           label={LABEL.tarde}
           value={counts.tarde}
-          note={avgLate !== null ? `Retraso promedio: ${avgLate} ${avgLate === 1 ? "día hábil" : "días hábiles"}` : "Cerradas después de su fecha"}
+          note={avgLate !== null ? `Retraso promedio: ${avgLate} ${avgLate === 1 ? "día hábil" : "días hábiles"}` : "Cerrados después de su fecha"}
           swatch={COLOR.tarde}
           active={outcome === "tarde"}
           onClick={() => setOutcome(outcome === "tarde" ? "" : "tarde")}
@@ -233,33 +255,64 @@ export function ProductivityDashboard({
         <StatTile
           label={LABEL.vencida}
           value={counts.vencida}
-          note="Abiertas después de su fecha"
+          note="Abiertos después de su fecha"
           swatch={COLOR.vencida}
           active={outcome === "vencida"}
           onClick={() => setOutcome(outcome === "vencida" ? "" : "vencida")}
         />
-        <StatTile
-          label={LABEL.bloqueada}
-          value={counts.bloqueada}
-          note="No entran al porcentaje"
-          swatch={COLOR.bloqueada}
-          active={outcome === "bloqueada"}
-          onClick={() => setOutcome(outcome === "bloqueada" ? "" : "bloqueada")}
-        />
       </div>
+
+      {/* Qué proyectos van a tiempo y cuáles retrasados */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card
+          title={`Van a tiempo · ${onTime.length}`}
+          subtitle="Cerrados en su fecha, o abiertos que todavía están en plazo."
+        >
+          <ProjectNames rows={onTime} showPerson={teamView} empty="Ningún proyecto del mes va a tiempo todavía." />
+        </Card>
+        <Card
+          title={`Van retrasados · ${delayed.length}`}
+          subtitle="Vencidos (pasó su fecha y siguen abiertos) y cerrados con retraso."
+        >
+          <ProjectNames rows={delayed} showPerson={teamView} empty="Ningún proyecto del mes va retrasado." />
+        </Card>
+      </div>
+
+      {undatedScoped.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-semibold">
+            {plural(undatedScoped.length, "proyecto abierto no tiene", "proyectos abiertos no tienen")} fecha estimada de
+            cierre, así que todavía no se pueden medir:
+          </p>
+          <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-1">
+            {undatedScoped.slice(0, 12).map((u) => (
+              <li key={u.key}>
+                <Link href={u.href} className="underline hover:text-brand-navy">
+                  {u.title}
+                </Link>{" "}
+                <span className="text-xs text-amber-700">
+                  ({u.module}
+                  {teamView ? ` · ${u.person}` : ""})
+                </span>
+              </li>
+            ))}
+            {undatedScoped.length > 12 && <li className="text-xs">y {undatedScoped.length - 12} más</li>}
+          </ul>
+        </div>
+      )}
 
       {/* Tendencia y carga semanal */}
       <div className="grid gap-4 lg:grid-cols-5">
         <Card
           className="lg:col-span-3"
           title="Cumplimiento a tiempo por mes"
-          subtitle="Porcentaje de tareas cerradas en su fecha compromiso, últimos seis meses."
+          subtitle="Porcentaje de proyectos cerrados en su fecha estimada de cierre, últimos seis meses."
         >
           <TrendChart points={trend} />
         </Card>
         <Card className="lg:col-span-2" title="Tareas por semana" subtitle="Según su fecha compromiso dentro del mes.">
-          <Legend />
-          <WeekChart period={period} rows={monthRows} />
+          <Legend items={OUTCOMES} labels={TASK_LABEL} />
+          <WeekChart period={period} rows={taskMonthRows} />
         </Card>
       </div>
 
@@ -268,7 +321,7 @@ export function ProductivityDashboard({
         {teamView ? (
           <Card title="Por persona" subtitle="Clic en una persona para ver su detalle.">
             <Legend />
-            <StackedRows rows={byPerson} onPick={(p) => setPerson(p)} empty="Sin tareas en este periodo." />
+            <StackedRows rows={byPerson} onPick={(p) => setPerson(p)} empty="Sin proyectos en este periodo." />
           </Card>
         ) : (
           <AgreementCard
@@ -280,16 +333,13 @@ export function ProductivityDashboard({
             ready={agreementsReady}
           />
         )}
-        <Card title="Por proceso" subtitle="Clic en un proceso para filtrar.">
+        <Card title="Por división" subtitle="Clic en una división para filtrar.">
           <Legend />
-          <StackedRows rows={byModule} onPick={(m) => setModule(m === module ? "" : m)} empty="Sin tareas en este periodo." />
+          <StackedRows rows={byModule} onPick={(m) => setModule(m === module ? "" : m)} empty="Sin proyectos en este periodo." />
         </Card>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Dependencias externas" subtitle="Tareas en espera de terceros y de qué dependen.">
-          <DependencyBars items={dependencies} />
-        </Card>
+      <div className="grid gap-4">
         {teamView ? (
           <AgreementsOverview
             period={period}
@@ -318,7 +368,7 @@ export function ProductivityDashboard({
 
       {excludedCount > 0 && (
         <p className="text-xs text-slate-400">
-          {plural(excludedCount, "tarea del periodo no se considera", "tareas del periodo no se consideran")} en el
+          {plural(excludedCount, "proyecto del periodo no se considera", "proyectos del periodo no se consideran")} en el
           indicador (ver metodología).
         </p>
       )}
@@ -409,15 +459,61 @@ function Card({
   );
 }
 
-function Legend({ items = OUTCOMES }: { items?: DashOutcome[] }) {
+function Legend({
+  items = PROJECT_OUTCOMES,
+  labels = LABEL,
+}: {
+  items?: DashOutcome[];
+  labels?: Record<DashOutcome, string>;
+}) {
   return (
     <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
       {items.map((o) => (
         <span key={o} className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COLOR[o] }} />
-          {LABEL[o]}
+          {labels[o]}
         </span>
       ))}
+    </div>
+  );
+}
+
+/** Lista corta de proyectos con su fecha (para "van a tiempo / van retrasados"). */
+function ProjectNames({ rows, showPerson, empty }: { rows: DashRow[]; showPerson: boolean; empty: string }) {
+  const [all, setAll] = useState(false);
+  if (rows.length === 0) return <p className="text-sm italic text-slate-400">{empty}</p>;
+  const shown = all ? rows : rows.slice(0, 8);
+  return (
+    <div>
+      <ul className="divide-y divide-slate-100">
+        {shown.map((r) => (
+          <li key={r.key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
+            <span className="min-w-0">
+              <span className="mr-1.5 inline-block h-2 w-2 rounded-sm" style={{ background: COLOR[r.outcome] }} />
+              <Link href={r.href} className="text-sm font-medium text-slate-800 hover:text-brand-cyan hover:underline">
+                {r.title}
+              </Link>
+              <span className="ml-1.5 text-xs text-slate-400">
+                {[r.module, r.client, showPerson ? r.person : ""].filter(Boolean).join(" · ")}
+              </span>
+            </span>
+            <span className="shrink-0 text-xs text-slate-500">
+              {r.outcome === "vencida"
+                ? `Vencido · ${r.daysLate} ${r.daysLate === 1 ? "día hábil" : "días hábiles"}`
+                : r.outcome === "tarde"
+                  ? `Cerró ${r.daysLate} ${r.daysLate === 1 ? "día hábil" : "días hábiles"} tarde`
+                  : r.outcome === "a_tiempo"
+                    ? `Cerrado el ${formatDate(r.closedAt)}`
+                    : `Cierra el ${formatDate(r.deadline)}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {rows.length > 8 && (
+        <button type="button" onClick={() => setAll(!all)} className="mt-2 text-sm font-medium text-brand-navy hover:underline">
+          {all ? "Ver menos" : `Ver los ${rows.length}`}
+        </button>
+      )}
     </div>
   );
 }
@@ -485,7 +581,9 @@ function HeroTile({
         <div>
           <p className="text-5xl font-bold text-brand-navy">{pct === null ? "—" : `${pct}%`}</p>
           <p className="mt-1 text-sm text-slate-500">
-            {base === 0 ? "Aún no hay tareas evaluadas en el periodo." : `${counts.a_tiempo} de ${base} tareas evaluadas`}
+            {base === 0
+              ? "Aún no hay proyectos evaluados en el periodo."
+              : `${counts.a_tiempo} de ${base} ${base === 1 ? "proyecto evaluado" : "proyectos evaluados"}`}
           </p>
           <div className="mt-1 flex flex-wrap gap-x-3 text-xs">
             {delta !== null && (
@@ -645,7 +743,7 @@ function TrendChart({
               height={innerH}
               fill="transparent"
               tabIndex={0}
-              aria-label={`${periodLabel(p.period)}: ${p.pct === null ? "sin tareas evaluadas" : `${p.pct}%`}`}
+              aria-label={`${periodLabel(p.period)}: ${p.pct === null ? "sin proyectos evaluados" : `${p.pct}%`}`}
               onPointerEnter={() => setHover(i)}
               onFocus={() => setHover(i)}
               onBlur={() => setHover(null)}
@@ -655,7 +753,7 @@ function TrendChart({
       )}
       {empty && w > 0 && (
         <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-sm text-slate-400">
-          Aún no hay tareas evaluadas en estos meses.
+          Aún no hay proyectos evaluados en estos meses.
         </p>
       )}
       {hover !== null && w > 0 && (
@@ -762,7 +860,7 @@ function WeekChart({ period, rows }: { period: string; rows: DashRow[] }) {
       {hover !== null && w > 0 && (
         <Tooltip x={Math.min(Math.max(padL + band * hover + band / 2, 80), w - 80)} y={y(total(data[hover]))}>
           <p className="mb-1 font-semibold text-slate-700">Semana {weeks[hover].label}</p>
-          {OUTCOMES.map((o) => (data[hover][o] > 0 ? <TipRow key={o} color={COLOR[o]} label={LABEL[o]} value={data[hover][o]} /> : null))}
+          {OUTCOMES.map((o) => (data[hover][o] > 0 ? <TipRow key={o} color={COLOR[o]} label={TASK_LABEL[o]} value={data[hover][o]} /> : null))}
           <TipRow label="Total" value={total(data[hover])} />
         </Tooltip>
       )}
@@ -800,7 +898,7 @@ function StackedRows({
             <span className="truncate text-sm text-slate-700">{r.label}</span>
             <span className="flex h-5 items-center">
               <span className="flex h-4 gap-[2px]" style={{ width: `${(tot / max) * 100}%` }}>
-                {OUTCOMES.filter((o) => r.counts[o] > 0).map((o, i, arr) => (
+                {PROJECT_OUTCOMES.filter((o) => r.counts[o] > 0).map((o, i, arr) => (
                   <span
                     key={o}
                     className={`h-full ${i === arr.length - 1 ? "rounded-r" : ""}`}
@@ -832,26 +930,6 @@ function StackedRows({
   );
 }
 
-function DependencyBars({ items }: { items: { label: string; n: number }[] }) {
-  if (items.length === 0) return <p className="text-sm italic text-slate-400">Sin tareas en espera de terceros en este periodo.</p>;
-  const max = Math.max(1, ...items.map((i) => i.n));
-  return (
-    <div className="space-y-2">
-      {items.slice(0, 8).map((i) => (
-        <div key={i.label} className="grid grid-cols-[minmax(0,12rem)_1fr_2rem] items-center gap-3">
-          <span className="truncate text-sm text-slate-700" title={i.label}>
-            {i.label}
-          </span>
-          <span className="flex h-4 items-center">
-            <span className="h-4 rounded-r" style={{ width: `${(i.n / max) * 100}%`, background: COLOR.bloqueada, minWidth: 3 }} />
-          </span>
-          <span className="text-right text-sm tabular-nums text-slate-500">{i.n}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function SummaryTable({ rows }: { rows: { label: string; counts: Counts }[] }) {
   return (
     <div className="overflow-x-auto">
@@ -859,7 +937,7 @@ function SummaryTable({ rows }: { rows: { label: string; counts: Counts }[] }) {
         <thead>
           <tr className="text-left text-xs text-slate-400">
             <th className="py-1 pr-2 font-semibold">Persona</th>
-            {OUTCOMES.map((o) => (
+            {PROJECT_OUTCOMES.map((o) => (
               <th key={o} className="px-2 py-1 text-right font-semibold">
                 {LABEL[o]}
               </th>
@@ -873,7 +951,7 @@ function SummaryTable({ rows }: { rows: { label: string; counts: Counts }[] }) {
             return (
               <tr key={r.label} className="border-t border-slate-100">
                 <td className="py-1.5 pr-2 text-slate-700">{r.label}</td>
-                {OUTCOMES.map((o) => (
+                {PROJECT_OUTCOMES.map((o) => (
                   <td key={o} className="px-2 py-1.5 text-right tabular-nums text-slate-600">
                     {r.counts[o]}
                   </td>
@@ -1035,7 +1113,7 @@ function AgreementsOverview({
 }
 
 // ---------------------------------------------------------------------------
-// Tareas
+// Proyectos
 
 const ORDER: Record<DashOutcome, number> = { vencida: 0, tarde: 1, bloqueada: 2, por_vencer: 3, a_tiempo: 4 };
 
@@ -1060,11 +1138,13 @@ function TaskList({
     <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-brand-navy">Tareas del mes</h2>
-          <p className="text-xs text-slate-400">Primero las que requieren seguimiento. Clic en un estado para filtrar.</p>
+          <h2 className="text-base font-bold text-brand-navy">Proyectos del mes</h2>
+          <p className="text-xs text-slate-400">
+            Según su fecha estimada de cierre. Primero los que requieren seguimiento. Clic en un estado para filtrar.
+          </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {OUTCOMES.map((o) => (
+          {PROJECT_OUTCOMES.map((o) => (
             <button
               key={o}
               type="button"
@@ -1082,7 +1162,7 @@ function TaskList({
       </div>
 
       {list.length === 0 ? (
-        <p className="mt-4 text-sm italic text-slate-400">No hay tareas con estos filtros.</p>
+        <p className="mt-4 text-sm italic text-slate-400">No hay proyectos con estos filtros.</p>
       ) : (
         <div className="mt-4 divide-y divide-slate-100">
           {list.slice(0, limit).map((r) => (
@@ -1104,16 +1184,16 @@ function TaskList({
 }
 
 function TaskItem({ row, showPerson }: { row: DashRow; showPerson: boolean }) {
-  const needsComment = row.outcome === "tarde" || row.outcome === "vencida" || row.outcome === "bloqueada";
+  const needsComment = row.outcome === "tarde" || row.outcome === "vencida";
   return (
     <div className="py-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <Link href={row.href || "/tareas"} className="text-sm font-medium text-slate-800 hover:text-brand-cyan hover:underline">
+          <Link href={row.href || "/"} className="text-sm font-medium text-slate-800 hover:text-brand-cyan hover:underline">
             {row.title}
           </Link>
           <p className="text-xs text-slate-400">
-            {[showPerson ? row.person : "", row.module, row.project, row.client].filter(Boolean).join(" · ")}
+            {[showPerson ? row.person : "", row.module, row.client, row.phase].filter(Boolean).join(" · ")}
           </p>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">
@@ -1123,26 +1203,20 @@ function TaskItem({ row, showPerson }: { row: DashRow; showPerson: boolean }) {
         </span>
       </div>
       <p className="mt-1 text-xs text-slate-500">
-        Fecha compromiso: {formatDate(row.deadline)}
-        {row.closedAt ? ` · cerrada el ${formatDate(row.closedAt)}` : row.outcome !== "por_vencer" ? " · abierta" : ""}
+        {row.start ? `Inicio: ${formatDate(row.start)} · ` : ""}
+        Cierre estimado: {formatDate(row.deadline)}
+        {row.closedAt ? ` · cerrado el ${formatDate(row.closedAt)}` : row.outcome !== "por_vencer" ? " · sigue abierto" : ""}
       </p>
-      {row.waitingSince && (
-        <p className="mt-1 text-xs text-slate-500">
-          <span className="mr-1 inline-block h-2 w-2 rounded-sm align-middle" style={{ background: COLOR.bloqueada }} />
-          En espera desde el {formatDate(row.waitingSince)}
-          {row.waitingFor ? ` · depende de: ${row.waitingFor}` : ""}
-        </p>
-      )}
       {needsComment && (
         <div className="mt-2 max-w-3xl">
           <p className="text-[11px] font-semibold text-slate-400">Comentario del responsable</p>
           {row.canComment ? (
             <EditableField
               value={row.context}
-              onSave={(v) => updateLedgerContextAction(row.key, v)}
+              onSave={(v) => updateProjectContextAction(row.key, v)}
               multiline
               rows={2}
-              placeholder="Contexto de la tarea (p. ej. el cliente envió la información el lunes)"
+              placeholder="Contexto del proyecto (p. ej. el cliente movió la fecha de entrega)"
             />
           ) : row.context ? (
             <p className="text-sm text-slate-700">{row.context}</p>

@@ -113,7 +113,6 @@ async function loadSources(sb: AnyClient): Promise<Sources | { error: string }> 
   const trainings = trainingsR.map((t) => ({
     ...t,
     training_requests: requestsByTraining[t.id] ?? [],
-    document_orders: ordersByTraining[t.id] ?? [],
   }));
 
   const consultingProjects: ConsultingProjectFull[] = consultingR.map((p) => ({

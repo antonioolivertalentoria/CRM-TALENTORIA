@@ -65,6 +65,7 @@ export async function GET(request: Request) {
 
   const bytes = await buildProductivityPdf({
     rows: data.rows,
+    taskRows: data.taskRows,
     months: data.months,
     period,
     today,
