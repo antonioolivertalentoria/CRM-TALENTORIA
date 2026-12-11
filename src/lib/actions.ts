@@ -20,6 +20,7 @@ import {
   quoteFolder,
 } from "@/lib/constants";
 import { isMuted } from "@/lib/mail";
+import { taskCompletedHtml } from "@/lib/task-completed-mail";
 import { NEGATIVE_RESULTS, POSITIVE_RESULTS, addWorkingDays, findDef, loopRange } from "@/lib/marketing-flows";
 import { isPast, syncConsultingMeeting, syncConsultingSessionEvent, syncSessionEvent, syncTrainingEvents, type InviteResult } from "@/lib/calendar";
 import { DEFAULT_TZ, normalizeTz, tzShort } from "@/lib/timezones";
@@ -1255,12 +1256,13 @@ export async function reopenCustomTaskAction(id: string): Promise<FormState> {
 
 /**
  * Aviso de tarea completada: correo a quien la pidió, solo si la tarea
- * tiene activado notify_on_complete. Nunca truena la acción: si falta la
- * llave de Resend o el correo del solicitante, simplemente no se envía.
+ * tiene activado notify_on_complete. Lleva la liga de cada entregable para
+ * que quien la pidió los revise sin reabrir la tarea. Nunca truena la acción:
+ * si falta la llave de Resend o el correo del solicitante, simplemente no se envía.
  */
 async function notifyTaskCompleted(
   supabase: Awaited<ReturnType<typeof createSupabase>>,
-  task: { title: string; requested_by: string; assignee: string; due_date: string | null }
+  task: { id: string; title: string; requested_by: string; assignee: string; due_date: string | null }
 ) {
   try {
     const resendKey = process.env.RESEND_API_KEY;
@@ -1275,19 +1277,17 @@ async function notifyTaskCompleted(
 
     const completedBy = await currentUserName(supabase);
     const from = process.env.REMINDER_FROM ?? "CRM Talentoría <crm@talentoriacursos.com>";
-    const html = `
-      <div style="font-family:Arial,sans-serif;color:#16345f">
-        <div style="height:6px;background:linear-gradient(90deg,#00aeef,#e6007e);border-radius:3px"></div>
-        <h2 style="margin:16px 0 4px">✅ Tarea completada</h2>
-        <p style="font-size:15px;margin:8px 0"><strong>${task.title}</strong></p>
-        <p style="color:#64748b;font-size:13px;margin:4px 0">
-          La completó: ${completedBy || task.assignee || "alguien del equipo"}
-        </p>
-        <p style="color:#94a3b8;font-size:12px;margin-top:16px">
-          Recibes este aviso porque al crear la tarea se marcó "avisar al completarla".
-          — CRM Talentoría
-        </p>
-      </div>`;
+    // Con select("*") si falta la migración 009 solo no llega la categoría
+    const { data: files } = await supabase
+      .from("task_attachments")
+      .select("*")
+      .eq("task_id", task.id)
+      .order("created_at");
+    const html = taskCompletedHtml(
+      task,
+      completedBy || task.assignee,
+      (files ?? []) as unknown as TaskAttachment[]
+    );
 
     await fetch("https://api.resend.com/emails", {
       method: "POST",

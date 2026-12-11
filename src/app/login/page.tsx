@@ -2,8 +2,14 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useActionState } from "react";
+import { Suspense, useActionState } from "react";
+import { useSearchParams } from "next/navigation";
 import { login } from "./actions";
+
+/** A dónde regresar al entrar, cuando se llegó desde la liga de un correo. */
+function NextField() {
+  return <input type="hidden" name="next" value={useSearchParams().get("next") ?? ""} />;
+}
 
 export default function LoginPage() {
   const [state, formAction, pending] = useActionState(login, null);
@@ -33,6 +39,9 @@ export default function LoginPage() {
         </p>
 
         <form action={formAction} className="space-y-4">
+          <Suspense>
+            <NextField />
+          </Suspense>
           <div>
             <label htmlFor="email" className="block text-sm font-medium text-slate-700 mb-1">
               Correo electrónico

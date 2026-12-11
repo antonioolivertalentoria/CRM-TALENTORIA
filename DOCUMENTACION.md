@@ -135,6 +135,9 @@ Bucket **privado** `adjuntos`, con tope de **20 MB por archivo**; los archivos v
   de payload. La Server Action solo registra los metadatos en `task_attachments`.
 - La descarga usa **URLs firmadas temporales** (1 hora) generadas al momento del clic: sin
   firma, el archivo devuelve error. Nada es público.
+- **Liga fija `/tareas/archivo/<id>`** (11-dic-2026): como la URL firmada vence, el correo de
+  "Tarea completada" y la lista de completadas usan esta ruta, que no vence, revisa la sesión y
+  firma una URL nueva en cada clic. Sin sesión pasa por `/login` y regresa al archivo.
 - Al borrar una tarea o un adjunto, el archivo también se borra del bucket (la cascada de la
   base solo elimina la fila, no el objeto en Storage).
 - El plan gratuito de Supabase da **1 GB** de almacenamiento total. Para material pesado
@@ -203,6 +206,12 @@ Desde el 15-sep-2026:
 
 Las tareas de `custom_tasks` (tipo "Personal") se mezclan en la misma lista, en los
 recordatorios por correo y en el reporte semanal.
+
+**Al completarse siguen mostrando sus archivos** (11-dic-2026, pedido del equipo): "Tareas propias
+completadas" lista entregables e insumos de cada una, y el correo a quien la pidió trae la liga
+de cada entregable (o de todos los archivos, si ninguno se marcó como entregable) y un botón a
+`/tareas?completada=<id>`, que abre el historial en esa tarea aunque ya no esté entre las 30
+más recientes. El cuerpo del correo está en `src/lib/task-completed-mail.ts`.
 
 ### Tareas a medias: "En proceso" y "En espera" (migración 016)
 

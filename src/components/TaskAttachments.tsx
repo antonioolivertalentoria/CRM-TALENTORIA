@@ -29,7 +29,7 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function fileIcon(mime: string, name: string): string {
+export function fileIcon(mime: string, name: string): string {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   if (mime.startsWith("image/")) return "🖼️";
   if (mime === "application/pdf" || ext === "pdf") return "📕";

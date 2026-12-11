@@ -34,8 +34,15 @@ import type {
 
 export const dynamic = "force-dynamic";
 
-export default async function TasksPage() {
+export default async function TasksPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
   const supabase = await createClient();
+  // Liga del correo "Tarea completada": abre el historial en esa tarea
+  const { completada } = await searchParams;
+  const focusId = typeof completada === "string" ? completada : "";
 
   // Bitácora del reporte de productividad, después de pintar la página
   after(async () => {
@@ -120,6 +127,16 @@ export default async function TasksPage() {
   const completedTasks = (completedData ?? []) as unknown as (CustomTask & {
     clients?: { id: string; company: string } | null;
   })[];
+  // El historial trae las 30 más recientes: si la del correo es más vieja, se suma
+  if (/^[0-9a-f-]{36}$/i.test(focusId) && !completedTasks.some((t) => t.id === focusId)) {
+    const { data: focused } = await supabase
+      .from("custom_tasks")
+      .select("*, clients(id, company)")
+      .eq("id", focusId)
+      .eq("status", "Completada")
+      .maybeSingle();
+    if (focused) completedTasks.push(focused as unknown as (typeof completedTasks)[number]);
+  }
   const clients = (clientsData ?? []) as unknown as Pick<Client, "id" | "company">[];
 
   // Adjuntos agrupados por tarea, para pasarlos ya listos a cada fila
@@ -253,7 +270,12 @@ export default async function TasksPage() {
         today={todayISO()}
       />
 
-      <CompletedCustomTasks tasks={completedTasks} />
+      <CompletedCustomTasks
+        key={focusId}
+        tasks={completedTasks}
+        attachmentsByTask={attachmentsByTask}
+        focusId={focusId}
+      />
     </div>
   );
 }
