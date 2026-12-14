@@ -4,6 +4,7 @@ import { syncTaskLedger } from "@/lib/task-ledger";
 import { mexicoToday, monthOf } from "@/lib/productivity";
 import { loadProductivity, resolvePeriod } from "@/lib/productivity-data";
 import { buildProductivityPdf } from "@/lib/productivity-pdf";
+import { buildMonthClosePdf } from "@/lib/productivity-close-pdf";
 
 /**
  * Reporte de productividad en PDF (botón "Generar reporte" de
@@ -12,6 +13,8 @@ import { buildProductivityPdf } from "@/lib/productivity-pdf";
  *  - Con persona → reporte individual.
  * Quien solo ve lo suyo siempre recibe su propio reporte, pida lo que pida
  * (y RLS tampoco le deja leer lo de otros).
+ * Con &tipo=cierre sale el reporte de cierre de mes: qué proyectos del mes
+ * se terminaron a tiempo y cuáles no (lib/productivity-close-pdf.ts).
  */
 
 export const dynamic = "force-dynamic";
@@ -62,24 +65,36 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "No encontramos tu perfil para armar el reporte." }, { status: 403 });
   }
   const processName = params.get("proceso")?.trim() ?? "";
+  const closing = params.get("tipo") === "cierre";
 
-  const bytes = await buildProductivityPdf({
-    rows: data.rows,
-    taskRows: data.taskRows,
-    months: data.months,
-    period,
-    today,
-    person,
-    module: processName,
-    people: data.people,
-    agreements: data.agreements,
-    agreementsReady: data.agreementsReady,
-    excluded: data.excluded,
-    startedOn: data.startedOn,
-    logo,
-  });
+  const bytes = closing
+    ? await buildMonthClosePdf({
+        rows: data.rows,
+        projectTasks: data.projectTasks,
+        period,
+        today,
+        person,
+        module: processName,
+        people: data.people,
+        logo,
+      })
+    : await buildProductivityPdf({
+        rows: data.rows,
+        taskRows: data.taskRows,
+        months: data.months,
+        period,
+        today,
+        person,
+        module: processName,
+        people: data.people,
+        agreements: data.agreements,
+        agreementsReady: data.agreementsReady,
+        excluded: data.excluded,
+        startedOn: data.startedOn,
+        logo,
+      });
 
-  const filename = `reporte-productividad-${person ? slug(person) : "equipo"}${processName ? `-${slug(processName)}` : ""}-${period}.pdf`;
+  const filename = `${closing ? "cierre-de-mes" : "reporte-productividad"}-${person ? slug(person) : "equipo"}${processName ? `-${slug(processName)}` : ""}-${period}.pdf`;
   return new NextResponse(Buffer.from(bytes), {
     headers: {
       "Content-Type": "application/pdf",

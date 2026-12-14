@@ -17,6 +17,7 @@ import { COMMERCIAL_OWNER } from "@/lib/constants";
 import type { ReminderPrefs } from "@/lib/types";
 import { syncTaskLedger } from "@/lib/task-ledger";
 import { closeDeliveredTrainings, sendProjectAlerts } from "@/lib/project-alerts";
+import { sendMonthCloseReport } from "@/lib/month-close-mail";
 
 /**
  * Recordatorios diarios por correo (Vercel Cron, 8:00 am hora de Chihuahua).
@@ -227,6 +228,14 @@ export async function GET(request: Request) {
     projectAlerts = { sent: 0, results: [`alertas de proyecto: error ${e instanceof Error ? e.message : String(e)}`] };
   }
 
+  // Primer día hábil del mes: reporte de cierre del mes anterior a dirección
+  let monthClose = "";
+  try {
+    monthClose = await sendMonthCloseReport(supabase, resendKey, from);
+  } catch (e) {
+    monthClose = `cierre de mes: error ${e instanceof Error ? e.message : String(e)}`;
+  }
+
   for (const p of profiles) {
     if (isMuted(p.email)) {
       results.push(`${p.full_name}: sin correos (lib/mail.ts)`);
@@ -292,5 +301,5 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.json({ sent, results, projectAlerts, ledger });
+  return NextResponse.json({ sent, results, projectAlerts, monthClose, ledger });
 }

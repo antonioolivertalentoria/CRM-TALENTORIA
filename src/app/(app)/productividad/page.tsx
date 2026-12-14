@@ -33,6 +33,8 @@ export default async function ProductivityPage({
     me,
     people,
     rows,
+    active,
+    projectTasks,
     taskRows,
     undated,
     projectsReady,
@@ -59,9 +61,9 @@ export default async function ProductivityPage({
         <div>
           <h1 className="text-2xl font-bold text-brand-navy">Productividad</h1>
           <p className="max-w-3xl text-sm text-slate-500">
-            Qué proyectos van a tiempo y cuáles retrasados (capacitaciones, team buildings, consultoría, reclutamiento y
-            psicometría), por persona, división y mes. Un proyecto es, por ejemplo, una capacitación o un reclutamiento. La
-            metodología está al final de la página.
+            Arriba, los proyectos activos de hoy: cuáles van atrasados y, con un clic, qué tareas los atrasan. Abajo, el
+            cierre del mes: qué se terminó a tiempo y qué no. Un proyecto es, por ejemplo, una capacitación, un team
+            building, una consultoría, un reclutamiento o una psicometría. La metodología está al final de la página.
           </p>
         </div>
         <nav className="flex flex-wrap gap-2" aria-label="Mes">
@@ -103,6 +105,8 @@ export default async function ProductivityPage({
 
       <ProductivityDashboard
         rows={rows}
+        active={active}
+        projectTasks={projectTasks}
         taskRows={taskRows}
         undated={undated}
         months={months}
@@ -130,6 +134,23 @@ export default async function ProductivityPage({
             <dd className="text-slate-600">
               <strong>Con retraso</strong>: el proyecto ya se cerró, pero después de su fecha. <strong>Vencido</strong>: ya
               pasó su fecha y sigue abierto. <strong>En plazo</strong>: sigue abierto y aún no llega su fecha.
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-slate-700">Activos y en seguimiento</dt>
+            <dd className="text-slate-600">
+              <strong>Activos</strong> son los proyectos abiertos hoy, sean del mes que sean: <strong>atrasados</strong>{" "}
+              (pasó su fecha y siguen abiertos) y en plazo. En cuanto un proyecto se termina pasa a seguimiento: sale de
+              los activos y de sus gráficas por persona y por división, y solo cuenta en el cierre de su mes. Las tareas
+              de cada proyecto salen de la bitácora de tareas del CRM.
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-slate-700">Reporte de cierre de mes</dt>
+            <dd className="text-slate-600">
+              El botón «Cierre» descarga en PDF qué proyectos del mes se terminaron a tiempo, cuáles con retraso y cuáles
+              siguen sin terminar, con las tareas que se atrasaron. El primer día hábil de cada mes llega solo, por correo,
+              el del mes anterior.
             </dd>
           </div>
           <div>

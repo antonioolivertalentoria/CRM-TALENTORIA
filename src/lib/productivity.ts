@@ -331,6 +331,42 @@ export type DashRow = {
   phase?: string;
 };
 
+/**
+ * Orden de las tareas de un proyecto: primero las atrasadas (las de más
+ * días primero), luego las que esperan a alguien, las pendientes en plazo
+ * y al final las que se cerraron tarde.
+ */
+export function sortProjectTasks(list: ProjectTask[]): ProjectTask[] {
+  const rank = (t: ProjectTask) => (t.open ? (t.late ? 0 : t.waitingFor ? 1 : 2) : 3);
+  return [...list].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      b.daysLate - a.daysLate ||
+      (a.deadline || "9999").localeCompare(b.deadline || "9999") ||
+      a.title.localeCompare(b.title, "es")
+  );
+}
+
+/**
+ * Una tarea de un proyecto, para ver qué lo está atrasando (clic en el
+ * proyecto en Productividad y detalle del reporte de cierre de mes).
+ */
+export type ProjectTask = {
+  key: string;
+  title: string;
+  person: string;
+  /** Fecha compromiso efectiva (día hábil); "" si la tarea no tiene fecha. */
+  deadline: string;
+  open: boolean;
+  closedAt: string | null;
+  /** Abierta y ya pasó su fecha, o se cerró después de su fecha. */
+  late: boolean;
+  daysLate: number;
+  /** "⏸ En espera": de qué o de quién depende. */
+  waitingFor: string;
+  href: string;
+};
+
 export type PersonAgreement = {
   person: string;
   body: string;

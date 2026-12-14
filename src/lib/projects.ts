@@ -235,6 +235,24 @@ export function psychometricProject(
   };
 }
 
+// ---------------- Tareas de cada proyecto ----------------
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const TASK_PREFIX = new RegExp(`^(cons|recl|psic)-(${UUID})`, "i");
+
+/**
+ * A qué proyecto pertenece una tarea de la bitácora (misma llave que
+ * ProjectInfo.key): las de capacitaciones y team buildings traen
+ * training_id; las de consultoría, reclutamiento y psicometría llevan el id
+ * del proyecto en su clave ("cons-<id>-…"). Marketing y tareas propias no
+ * pertenecen a ningún proyecto ("").
+ */
+export function projectKeyOfTask(t: { task_key: string; training_id?: string | null }): string {
+  if (t.training_id) return `cap-${t.training_id}`;
+  const m = TASK_PREFIX.exec(t.task_key);
+  return m ? `${m[1].toLowerCase()}-${m[2].toLowerCase()}` : "";
+}
+
 // ---------------- Estado del proyecto ----------------
 
 export function projectOutcome(p: ProjectInfo, today: string): ProjectOutcome {

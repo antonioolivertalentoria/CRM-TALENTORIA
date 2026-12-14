@@ -1,10 +1,12 @@
 import { isDemoMode } from "@/lib/demo/mock";
 import { addDays } from "@/lib/format";
-import { projectDaysLate, projectOutcome } from "@/lib/projects";
+import { projectDaysLate, projectKeyOfTask, projectOutcome, type ProjectInfo } from "@/lib/projects";
 import { loadProjectTracking, loadProjects } from "@/lib/projects-data";
 import {
   NO_ASSIGNEE,
   OUTCOMES,
+  businessDaysBetween,
+  sortProjectTasks,
   PRODUCTIVITY_FULL_ACCESS,
   PROJECT_OUTCOMES,
   monthOf,
@@ -19,6 +21,7 @@ import {
   type DashRow,
   type LedgerRow,
   type PersonAgreement,
+  type ProjectTask,
 } from "@/lib/productivity";
 
 /**
@@ -57,6 +60,43 @@ async function readRows(supabase: any, from: string, to: string): Promise<{ rows
   return { rows, error: null };
 }
 
+/** Todas las tareas abiertas de la bitácora (sin importar su fecha). */
+async function readOpenRows(supabase: any): Promise<LedgerRow[]> {
+  const rows: LedgerRow[] = [];
+  for (let start = 0; start < 20_000; start += 1000) {
+    const { data, error } = await supabase
+      .from("task_ledger")
+      .select("*")
+      .eq("state", "abierta")
+      .order("task_key")
+      .range(start, start + 999);
+    if (error) return rows;
+    rows.push(...((data ?? []) as LedgerRow[]));
+    if (!data || data.length < 1000) break;
+  }
+  return rows;
+}
+
+/** Una tarea de la bitácora vista desde su proyecto. */
+function projectTaskOf(r: LedgerRow, today: string): ProjectTask {
+  const deadline = r.deadline ? effectiveDeadline(r.deadline) : "";
+  const open = r.state === "abierta";
+  const end = open ? today : r.closed_at ?? today;
+  const late = !!deadline && end > deadline;
+  return {
+    key: r.task_key,
+    title: r.title,
+    person: personOf(r),
+    deadline,
+    open,
+    closedAt: open ? null : r.closed_at,
+    late,
+    daysLate: late ? businessDaysBetween(deadline, end) : 0,
+    waitingFor: open && r.waiting_since ? r.waiting_for || "un tercero" : "",
+    href: r.href,
+  };
+}
+
 export type ProductivityData = {
   /** Los seis meses de la tendencia; el último es `period`. */
   months: string[];
@@ -67,6 +107,14 @@ export type ProductivityData = {
   people: string[];
   /** Proyectos ya clasificados (a tiempo, con retraso, vencidos, en plazo). */
   rows: DashRow[];
+  /**
+   * Proyectos abiertos HOY (atrasados y en plazo), sin importar el mes de su
+   * fecha: el panorama general. Los terminados no están aquí: pasan a
+   * seguimiento y solo cuentan en el cierre de su mes.
+   */
+  active: DashRow[];
+  /** Tareas de cada proyecto (llave "cap-…", "cons-…"): qué lo está atrasando. */
+  projectTasks: Record<string, ProjectTask[]>;
   /** Tareas de la bitácora: solo para la gráfica "Tareas por semana". */
   taskRows: DashRow[];
   /** Proyectos abiertos sin fecha estimada de cierre (hay que capturarla). */
@@ -97,8 +145,9 @@ export async function loadProductivity(
   const from = addDays(`${months[0]}-01`, -3);
   const to = `${addMonths(period, 1)}-01`;
 
-  const [{ rows: allRows, error: readError }, { data: profilesData }, agreementsRes, { data: firstData }, projects, tracking] = await Promise.all([
+  const [{ rows: allRows, error: readError }, openRows, { data: profilesData }, agreementsRes, { data: firstData }, projects, tracking] = await Promise.all([
     readRows(supabase, from, to),
+    readOpenRows(supabase),
     supabase.from("profiles").select("id, full_name, email"),
     supabase
       .from("productivity_agreements")
@@ -155,27 +204,13 @@ export async function loadProductivity(
 
   // ---- Proyectos: de aquí sale el indicador ----
   const rows: DashRow[] = [];
+  const active: DashRow[] = [];
   const excluded: { person: string; module: string }[] = [];
   const undated: ProductivityData["undated"] = [];
-  for (const pr of projects) {
-    const person = pr.owner.trim() || NO_ASSIGNEE;
-    if (!seesAll && pr.owner !== me) continue;
-    const o = projectOutcome(pr, today);
-    if (o === "sin_fecha") {
-      undated.push({ key: pr.key, title: pr.name, module: pr.division, person, href: pr.href });
-      continue;
-    }
-    if (!pr.due) continue;
-    const deadline = effectiveDeadline(pr.due);
-    const p = monthOf(deadline);
-    if (!months.includes(p)) continue;
-    if (!(PROJECT_OUTCOMES as string[]).includes(o)) {
-      // Cancelados y pausados no son "proyectos del mes"; los previos a la medición sí se avisan
-      if (p === period && o === "previa") excluded.push({ person, module: pr.division });
-      continue;
-    }
+  const toRow = (pr: ProjectInfo, o: DashOutcome, person: string): DashRow => {
+    const deadline = effectiveDeadline(pr.due as string);
     const track = tracking.byKey.get(pr.key);
-    rows.push({
+    return {
       key: pr.key,
       title: pr.name,
       module: pr.division,
@@ -183,11 +218,11 @@ export async function loadProductivity(
       client: pr.client,
       person,
       href: pr.href,
-      period: p,
+      period: monthOf(deadline),
       deadline,
       closedAt: pr.state === "cerrado" ? pr.closedAt : null,
       open: pr.state === "abierto",
-      outcome: o as DashOutcome,
+      outcome: o,
       daysLate: o === "tarde" || o === "vencida" ? projectDaysLate(pr, today) : 0,
       waitingFor: "",
       waitingSince: null,
@@ -197,13 +232,52 @@ export async function loadProductivity(
       canComment: tracking.ready && (pr.owner === me || (seesAll && !teamNames.has(pr.owner))),
       start: pr.start,
       phase: pr.phase,
-    });
+    };
+  };
+  for (const pr of projects) {
+    const person = pr.owner.trim() || NO_ASSIGNEE;
+    if (!seesAll && pr.owner !== me) continue;
+    const o = projectOutcome(pr, today);
+    if (o === "sin_fecha") {
+      undated.push({ key: pr.key, title: pr.name, module: pr.division, person, href: pr.href });
+      continue;
+    }
+    if (!pr.due) continue;
+    // Panorama de hoy: todo lo abierto que se mide, sea del mes que sea
+    if (o === "vencida" || o === "por_vencer") active.push(toRow(pr, o, person));
+    const p = monthOf(effectiveDeadline(pr.due));
+    if (!months.includes(p)) continue;
+    if (!(PROJECT_OUTCOMES as string[]).includes(o)) {
+      // Cancelados y pausados no son "proyectos del mes"; los previos a la medición sí se avisan
+      if (p === period && o === "previa") excluded.push({ person, module: pr.division });
+      continue;
+    }
+    rows.push(toRow(pr, o as DashOutcome, person));
   }
   rows.sort((a, b) => a.deadline.localeCompare(b.deadline));
+  active.sort((a, b) => b.daysLate - a.daysLate || a.deadline.localeCompare(b.deadline));
+
+  // ---- Tareas de cada proyecto: qué lo está atrasando ----
+  // Abiertas (todas) y, de las cerradas del periodo, las que se cerraron tarde
+  const wanted = new Set([...rows, ...active].map((r) => r.key));
+  const projectTasks: Record<string, ProjectTask[]> = {};
+  const seen = new Set<string>();
+  for (const r of [...openRows, ...allRows]) {
+    if (seen.has(r.task_key)) continue;
+    seen.add(r.task_key);
+    if (r.state === "excluida") continue;
+    if (!seesAll && r.assignee !== me) continue;
+    const key = projectKeyOfTask(r);
+    if (!key || !wanted.has(key)) continue;
+    const t = projectTaskOf(r, today);
+    if (!t.open && !t.late) continue;
+    (projectTasks[key] ??= []).push(t);
+  }
+  for (const k of Object.keys(projectTasks)) projectTasks[k] = sortProjectTasks(projectTasks[k]);
 
   // Personas en orden alfabético; "Sin responsable" al final
   const people = seesAll
-    ? [...new Set([...rows, ...taskRows].map((r) => r.person))].sort((a, b) =>
+    ? [...new Set([...rows, ...active, ...taskRows].map((r) => r.person))].sort((a, b) =>
         a === NO_ASSIGNEE ? 1 : b === NO_ASSIGNEE ? -1 : a.localeCompare(b, "es")
       )
     : [me];
@@ -214,6 +288,8 @@ export async function loadProductivity(
     me,
     people,
     rows,
+    active,
+    projectTasks,
     taskRows,
     undated,
     projectsReady: tracking.ready,

@@ -26,17 +26,23 @@ import {
   type DashOutcome,
   type DashRow,
   type PersonAgreement,
+  type ProjectTask,
 } from "@/lib/productivity";
 
 /**
  * Dashboard de productividad. Desde el 04-dic-2026 se mide por PROYECTOS
- * (una capacitación, un reclutamiento, una consultoría…), no por tareas:
- * indicadores, qué proyectos van a tiempo y cuáles retrasados, tendencia,
- * desglose por persona y por división, acuerdos del mes por persona y el
- * detalle de proyectos. Lo único que sigue por tareas es la gráfica
- * "Tareas por semana". Todo responde a los mismos filtros (persona,
- * división y estado). La paleta de estados vive en lib/productivity.ts
- * (la comparte el reporte en PDF).
+ * (una capacitación, un reclutamiento, una consultoría…), no por tareas.
+ *
+ * Desde el 14-dic-2026 (pedido de Oli para Ari) la página separa dos cosas:
+ *  - Proyectos activos HOY (atrasados y en plazo), sin importar su mes: el
+ *    panorama general. Clic en un proyecto = qué tareas lo están atrasando.
+ *  - Cierre del mes: los que ya se terminaron (a tiempo o con retraso)
+ *    salen de "activos" y pasan a seguimiento; aquí se ve qué se terminó a
+ *    tiempo y qué no. Es lo mismo que trae el reporte de cierre en PDF.
+ * Las estadísticas por persona y por división son de los activos, para que
+ * lo terminado no las ensucie. Lo único que sigue por tareas es la gráfica
+ * "Tareas por semana". La paleta de estados vive en lib/productivity.ts (la
+ * comparte el reporte en PDF).
  */
 
 const LINE = "#16345F"; // navy de la marca: serie única de la tendencia
@@ -64,8 +70,14 @@ function useWidth<T extends HTMLElement>() {
 
 // ---------------------------------------------------------------------------
 
+/** En el panel de activos "vencido" se dice "atrasado" (pedido de Oli). */
+const ACTIVE_LABEL: Record<DashOutcome, string> = { ...LABEL, vencida: "Atrasados", por_vencer: "En plazo" };
+const ACTIVE_OUTCOMES: DashOutcome[] = ["vencida", "por_vencer"];
+
 export function ProductivityDashboard({
   rows,
+  active,
+  projectTasks,
   taskRows,
   undated,
   months,
@@ -79,6 +91,10 @@ export function ProductivityDashboard({
 }: {
   /** Proyectos ya clasificados: de aquí sale todo el indicador. */
   rows: DashRow[];
+  /** Proyectos abiertos hoy (atrasados y en plazo), de cualquier mes. */
+  active: DashRow[];
+  /** Tareas de cada proyecto, por llave de proyecto. */
+  projectTasks: Record<string, ProjectTask[]>;
   /** Tareas de la bitácora: solo para la gráfica "Tareas por semana". */
   taskRows: DashRow[];
   /** Proyectos abiertos sin fecha estimada de cierre. */
@@ -98,8 +114,8 @@ export function ProductivityDashboard({
   const [outcome, setOutcome] = useState<DashOutcome | "">("");
 
   const modules = useMemo(
-    () => [...new Set(rows.map((r) => r.module || "Otros"))].sort((a, b) => a.localeCompare(b, "es")),
-    [rows]
+    () => [...new Set([...rows, ...active].map((r) => r.module || "Otros"))].sort((a, b) => a.localeCompare(b, "es")),
+    [rows, active]
   );
 
   const scoped = useMemo(
@@ -115,10 +131,12 @@ export function ProductivityDashboard({
     [taskRows, period, person, module]
   );
   const undatedScoped = undated.filter((u) => (!person || u.person === person) && (!module || u.module === module));
-  const onTime = monthRows.filter((r) => r.outcome === "a_tiempo" || r.outcome === "por_vencer");
-  const delayed = monthRows
-    .filter((r) => r.outcome === "tarde" || r.outcome === "vencida")
-    .sort((a, b) => b.daysLate - a.daysLate);
+  const activeScoped = useMemo(
+    () => active.filter((r) => (!person || r.person === person) && (!module || (r.module || "Otros") === module)),
+    [active, person, module]
+  );
+  const activeLate = activeScoped.filter((r) => r.outcome === "vencida");
+  const activeOk = activeScoped.filter((r) => r.outcome === "por_vencer");
   const counts = useMemo(() => countRows(monthRows), [monthRows]);
   const pct = pctOf(counts);
   const prevPeriod = months.length > 1 ? months[months.length - 2] : null;
@@ -142,13 +160,18 @@ export function ProductivityDashboard({
     };
   });
 
+  // Cierre del mes por persona (tabla) y activos por persona y división (gráficas)
   const byPerson = people.map((p) => ({
     label: p,
     counts: countRows(rows.filter((r) => r.period === period && r.person === p && (!module || (r.module || "Otros") === module))),
   }));
-  const byModule = modules.map((m) => ({
+  const activeByPerson = people.map((p) => ({
+    label: p,
+    counts: countRows(active.filter((r) => r.person === p && (!module || (r.module || "Otros") === module))),
+  }));
+  const activeByModule = modules.map((m) => ({
     label: m,
-    counts: countRows(monthRows.filter((r) => (r.module || "Otros") === m)),
+    counts: countRows(activeScoped.filter((r) => (r.module || "Otros") === m)),
   }));
   const excludedCount = excluded.filter((e) => (!person || e.person === person) && (!module || e.module === module)).length;
   const filtered = person || module || outcome;
@@ -222,61 +245,89 @@ export function ProductivityDashboard({
           <p className="text-xs text-slate-400">
             {person || "Todo el equipo"} · {module || "todas las divisiones"} · <span className="capitalize">{periodLabel(period)}</span>
           </p>
+          <ReportButton period={period} person={person} module={module} kind="cierre" />
           <ReportButton period={period} person={person} module={module} />
         </div>
       </div>
 
-      {/* Indicadores */}
+      {/* Indicadores: el cumplimiento y los terminados son del mes; activos y atrasados, de hoy */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
         <HeroTile pct={pct} prevPct={prevPct} prevLabel={prevPeriod ? shortPeriodLabel(prevPeriod) : ""} counts={counts} target={target} trend={trend} />
         <StatTile
-          label="Proyectos del mes"
-          value={total(counts)}
-          note={`${counts.por_vencer} en plazo`}
-          active={outcome === ""}
-          onClick={() => setOutcome("")}
+          label="Activos hoy"
+          value={activeScoped.length}
+          note={`${activeOk.length} en plazo`}
+          active={outcome === "por_vencer"}
+          onClick={() => setOutcome(outcome === "por_vencer" ? "" : "por_vencer")}
         />
         <StatTile
-          label={LABEL.a_tiempo}
+          label="Atrasados hoy"
+          value={activeLate.length}
+          note="Pasó su fecha y siguen abiertos"
+          swatch={COLOR.vencida}
+          active={outcome === "vencida"}
+          onClick={() => setOutcome(outcome === "vencida" ? "" : "vencida")}
+        />
+        <StatTile
+          label="Terminados a tiempo"
           value={counts.a_tiempo}
-          note="Cerrados en su fecha o antes"
+          note={`En ${periodLabel(period)}`}
           swatch={COLOR.a_tiempo}
           active={outcome === "a_tiempo"}
           onClick={() => setOutcome(outcome === "a_tiempo" ? "" : "a_tiempo")}
         />
         <StatTile
-          label={LABEL.tarde}
+          label="Terminados con retraso"
           value={counts.tarde}
-          note={avgLate !== null ? `Retraso promedio: ${avgLate} ${avgLate === 1 ? "día hábil" : "días hábiles"}` : "Cerrados después de su fecha"}
+          note={avgLate !== null ? `Retraso promedio: ${avgLate} ${avgLate === 1 ? "día hábil" : "días hábiles"}` : `En ${periodLabel(period)}`}
           swatch={COLOR.tarde}
           active={outcome === "tarde"}
           onClick={() => setOutcome(outcome === "tarde" ? "" : "tarde")}
         />
-        <StatTile
-          label={LABEL.vencida}
-          value={counts.vencida}
-          note="Abiertos después de su fecha"
-          swatch={COLOR.vencida}
-          active={outcome === "vencida"}
-          onClick={() => setOutcome(outcome === "vencida" ? "" : "vencida")}
-        />
       </div>
 
-      {/* Qué proyectos van a tiempo y cuáles retrasados */}
-      <div className="grid gap-4 lg:grid-cols-2">
+      {/* Panorama de hoy: solo lo que sigue abierto */}
+      {(outcome === "" || outcome === "vencida" || outcome === "por_vencer") && (
         <Card
-          title={`Van a tiempo · ${onTime.length}`}
-          subtitle="Cerrados en su fecha, o abiertos que todavía están en plazo."
+          title={`Proyectos activos hoy · ${activeScoped.length}`}
+          subtitle="Lo que sigue abierto, sea del mes que sea. Clic en un proyecto para ver qué tareas lo están atrasando. Los terminados pasan a seguimiento y salen de esta lista."
         >
-          <ProjectNames rows={onTime} showPerson={teamView} empty="Ningún proyecto del mes va a tiempo todavía." />
+          {outcome !== "por_vencer" && (
+            <ProjectGroup
+              title={`Atrasados · ${activeLate.length}`}
+              outcome="vencida"
+              rows={activeLate}
+              tasks={projectTasks}
+              showPerson={teamView}
+              empty="Ningún proyecto activo va atrasado."
+              open
+            />
+          )}
+          {outcome !== "vencida" && (
+            <ProjectGroup
+              title={`En plazo · ${activeOk.length}`}
+              outcome="por_vencer"
+              rows={activeOk}
+              tasks={projectTasks}
+              showPerson={teamView}
+              empty="No hay proyectos abiertos en plazo."
+              open={activeLate.length === 0 || outcome === "por_vencer"}
+            />
+          )}
         </Card>
-        <Card
-          title={`Van retrasados · ${delayed.length}`}
-          subtitle="Vencidos (pasó su fecha y siguen abiertos) y cerrados con retraso."
-        >
-          <ProjectNames rows={delayed} showPerson={teamView} empty="Ningún proyecto del mes va retrasado." />
-        </Card>
-      </div>
+      )}
+
+      {/* Cierre del mes: qué se terminó a tiempo y qué no */}
+      {outcome !== "por_vencer" && (
+        <MonthClose
+          period={period}
+          isCurrent={period === mexicoDate(new Date().toISOString()).slice(0, 7)}
+          rows={monthRows}
+          tasks={projectTasks}
+          outcome={outcome}
+          showPerson={teamView}
+        />
+      )}
 
       {undatedScoped.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
@@ -319,9 +370,15 @@ export function ProductivityDashboard({
       {/* Desglose */}
       <div className="grid gap-4 lg:grid-cols-2">
         {teamView ? (
-          <Card title="Por persona" subtitle="Clic en una persona para ver su detalle.">
-            <Legend />
-            <StackedRows rows={byPerson} onPick={(p) => setPerson(p)} empty="Sin proyectos en este periodo." />
+          <Card title="Activos por persona" subtitle="Proyectos abiertos hoy. Clic en una persona para ver su detalle.">
+            <Legend items={ACTIVE_OUTCOMES} labels={ACTIVE_LABEL} />
+            <StackedRows
+              rows={activeByPerson}
+              outcomes={ACTIVE_OUTCOMES}
+              labels={ACTIVE_LABEL}
+              onPick={(p) => setPerson(p)}
+              empty="Nadie tiene proyectos abiertos."
+            />
           </Card>
         ) : (
           <AgreementCard
@@ -333,9 +390,15 @@ export function ProductivityDashboard({
             ready={agreementsReady}
           />
         )}
-        <Card title="Por división" subtitle="Clic en una división para filtrar.">
-          <Legend />
-          <StackedRows rows={byModule} onPick={(m) => setModule(m === module ? "" : m)} empty="Sin proyectos en este periodo." />
+        <Card title="Activos por división" subtitle="Proyectos abiertos hoy. Clic en una división para filtrar.">
+          <Legend items={ACTIVE_OUTCOMES} labels={ACTIVE_LABEL} />
+          <StackedRows
+            rows={activeByModule}
+            outcomes={ACTIVE_OUTCOMES}
+            labels={ACTIVE_LABEL}
+            onPick={(m) => setModule(m === module ? "" : m)}
+            empty="No hay proyectos abiertos."
+          />
         </Card>
       </div>
 
@@ -355,11 +418,11 @@ export function ProductivityDashboard({
         )}
       </div>
 
-      <TaskList rows={monthRows} outcome={outcome} setOutcome={setOutcome} showPerson={teamView} />
-
       {teamView && (
         <details className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <summary className="cursor-pointer text-sm font-semibold text-brand-navy">Ver resumen en tabla</summary>
+          <summary className="cursor-pointer text-sm font-semibold text-brand-navy">
+            Ver el cierre de <span>{periodLabel(period)}</span> por persona
+          </summary>
           <div className="mt-3">
             <SummaryTable rows={byPerson} />
           </div>
@@ -385,16 +448,29 @@ export function ProductivityDashboard({
  * individual (acuerdos y detalle de todas sus tareas). Respeta también el
  * proceso seleccionado.
  */
-function ReportButton({ period, person, module }: { period: string; person: string; module: string }) {
+function ReportButton({
+  period,
+  person,
+  module,
+  kind = "productividad",
+}: {
+  period: string;
+  person: string;
+  module: string;
+  /** "cierre" = qué proyectos del mes se terminaron a tiempo y cuáles no. */
+  kind?: "productividad" | "cierre";
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const who = person ? `de ${person.split(" ")[0]}` : "del equipo";
+  const label = kind === "cierre" ? `📄 Cierre de ${shortPeriodLabel(period)}` : `📄 Generar reporte ${who}`;
 
   async function generate() {
     setBusy(true);
     setError("");
     try {
       const qs = new URLSearchParams({ mes: period });
+      if (kind === "cierre") qs.set("tipo", "cierre");
       if (person) qs.set("persona", person);
       if (module) qs.set("proceso", module);
       const res = await fetch(`/api/reporte-productividad?${qs.toString()}`, { cache: "no-store" });
@@ -426,10 +502,18 @@ function ReportButton({ period, person, module }: { period: string; person: stri
         type="button"
         onClick={generate}
         disabled={busy}
-        title={`PDF del mes ${person ? `de ${person}` : "de todo el equipo"}${module ? ` en ${module}` : ""}`}
-        className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-brand-cyan to-brand-magenta px-4 py-1.5 text-sm font-semibold text-white shadow transition hover:opacity-90 disabled:opacity-60"
+        title={
+          kind === "cierre"
+            ? `Qué proyectos de ${periodLabel(period)} se terminaron a tiempo y cuáles no${person ? ` (${person})` : ""}${module ? ` en ${module}` : ""}`
+            : `PDF del mes ${person ? `de ${person}` : "de todo el equipo"}${module ? ` en ${module}` : ""}`
+        }
+        className={
+          kind === "cierre"
+            ? "inline-flex items-center gap-1.5 rounded-full border border-brand-navy px-4 py-1.5 text-sm font-semibold text-brand-navy transition hover:bg-slate-50 disabled:opacity-60"
+            : "inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-brand-cyan to-brand-magenta px-4 py-1.5 text-sm font-semibold text-white shadow transition hover:opacity-90 disabled:opacity-60"
+        }
       >
-        {busy ? "Generando…" : `📄 Generar reporte ${who}`}
+        {busy ? "Generando…" : label}
       </button>
       {error && <span className="mt-1 text-xs text-red-600">{error}</span>}
     </span>
@@ -474,46 +558,6 @@ function Legend({
           {labels[o]}
         </span>
       ))}
-    </div>
-  );
-}
-
-/** Lista corta de proyectos con su fecha (para "van a tiempo / van retrasados"). */
-function ProjectNames({ rows, showPerson, empty }: { rows: DashRow[]; showPerson: boolean; empty: string }) {
-  const [all, setAll] = useState(false);
-  if (rows.length === 0) return <p className="text-sm italic text-slate-400">{empty}</p>;
-  const shown = all ? rows : rows.slice(0, 8);
-  return (
-    <div>
-      <ul className="divide-y divide-slate-100">
-        {shown.map((r) => (
-          <li key={r.key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
-            <span className="min-w-0">
-              <span className="mr-1.5 inline-block h-2 w-2 rounded-sm" style={{ background: COLOR[r.outcome] }} />
-              <Link href={r.href} className="text-sm font-medium text-slate-800 hover:text-brand-cyan hover:underline">
-                {r.title}
-              </Link>
-              <span className="ml-1.5 text-xs text-slate-400">
-                {[r.module, r.client, showPerson ? r.person : ""].filter(Boolean).join(" · ")}
-              </span>
-            </span>
-            <span className="shrink-0 text-xs text-slate-500">
-              {r.outcome === "vencida"
-                ? `Vencido · ${r.daysLate} ${r.daysLate === 1 ? "día hábil" : "días hábiles"}`
-                : r.outcome === "tarde"
-                  ? `Cerró ${r.daysLate} ${r.daysLate === 1 ? "día hábil" : "días hábiles"} tarde`
-                  : r.outcome === "a_tiempo"
-                    ? `Cerrado el ${formatDate(r.closedAt)}`
-                    : `Cierra el ${formatDate(r.deadline)}`}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {rows.length > 8 && (
-        <button type="button" onClick={() => setAll(!all)} className="mt-2 text-sm font-medium text-brand-navy hover:underline">
-          {all ? "Ver menos" : `Ver los ${rows.length}`}
-        </button>
-      )}
     </div>
   );
 }
@@ -872,22 +916,29 @@ function StackedRows({
   rows,
   onPick,
   empty,
+  outcomes = PROJECT_OUTCOMES,
+  labels = LABEL,
 }: {
   rows: { label: string; counts: Counts }[];
   onPick?: (label: string) => void;
   empty: string;
+  /** Estados que se apilan (en activos: atrasados y en plazo). */
+  outcomes?: DashOutcome[];
+  labels?: Record<DashOutcome, string>;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ x: number; y: number; label: string; o: DashOutcome; n: number; tot: number } | null>(null);
-  const visible = rows.filter((r) => total(r.counts) > 0);
-  const max = Math.max(1, ...visible.map((r) => total(r.counts)));
+  const sum = (c: Counts) => outcomes.reduce((acc, o) => acc + c[o], 0);
+  const visible = rows.filter((r) => sum(r.counts) > 0);
+  const max = Math.max(1, ...visible.map((r) => sum(r.counts)));
+  const showPct = outcomes.includes("a_tiempo");
   if (visible.length === 0) return <p className="text-sm italic text-slate-400">{empty}</p>;
 
   return (
     <div ref={boxRef} className="relative space-y-2" onPointerLeave={() => setTip(null)}>
       {visible.map((r) => {
-        const tot = total(r.counts);
-        const pct = pctOf(r.counts);
+        const tot = sum(r.counts);
+        const pct = showPct ? pctOf(r.counts) : null;
         return (
           <button
             key={r.label}
@@ -898,7 +949,7 @@ function StackedRows({
             <span className="truncate text-sm text-slate-700">{r.label}</span>
             <span className="flex h-5 items-center">
               <span className="flex h-4 gap-[2px]" style={{ width: `${(tot / max) * 100}%` }}>
-                {PROJECT_OUTCOMES.filter((o) => r.counts[o] > 0).map((o, i, arr) => (
+                {outcomes.filter((o) => r.counts[o] > 0).map((o, i, arr) => (
                   <span
                     key={o}
                     className={`h-full ${i === arr.length - 1 ? "rounded-r" : ""}`}
@@ -915,6 +966,9 @@ function StackedRows({
             <span className="text-right text-sm tabular-nums text-slate-500">
               {tot}
               {pct !== null && <span className="ml-1 text-xs text-slate-400">· {pct}%</span>}
+              {!showPct && r.counts.vencida > 0 && (
+                <span className="ml-1 text-xs text-[#9a3412]">· {r.counts.vencida} atr.</span>
+              )}
             </span>
           </button>
         );
@@ -922,8 +976,8 @@ function StackedRows({
       {tip && (
         <Tooltip x={tip.x} y={tip.y}>
           <p className="mb-1 font-semibold text-slate-700">{tip.label}</p>
-          <TipRow color={COLOR[tip.o]} label={LABEL[tip.o]} value={tip.n} />
-          <TipRow label="Total del mes" value={tip.tot} />
+          <TipRow color={COLOR[tip.o]} label={labels[tip.o]} value={tip.n} />
+          <TipRow label={showPct ? "Total del mes" : "Total activos"} value={tip.tot} />
         </Tooltip>
       )}
     </div>
@@ -1115,122 +1169,295 @@ function AgreementsOverview({
 // ---------------------------------------------------------------------------
 // Proyectos
 
-const ORDER: Record<DashOutcome, number> = { vencida: 0, tarde: 1, bloqueada: 2, por_vencer: 3, a_tiempo: 4 };
+// ---------------------------------------------------------------------------
+// Proyectos: activos de hoy y cierre del mes
 
-function TaskList({
-  rows,
+function diasHabiles(n: number): string {
+  return `${n} ${n === 1 ? "día hábil" : "días hábiles"}`;
+}
+
+/** El título de la tarea sin el nombre del proyecto pegado al final. */
+function taskTitle(t: ProjectTask, project: string): string {
+  const suffix = ` · ${project}`;
+  return project && t.title.endsWith(suffix) ? t.title.slice(0, -suffix.length) : t.title;
+}
+
+/** Lo que dice el renglón del proyecto a la derecha. */
+function projectStatus(r: DashRow): string {
+  if (r.outcome === "vencida") return `Atrasado · ${diasHabiles(r.daysLate)}`;
+  if (r.outcome === "tarde") return `Terminó ${diasHabiles(r.daysLate)} tarde`;
+  if (r.outcome === "a_tiempo") return `Terminado el ${formatDate(r.closedAt)}`;
+  return `Cierra el ${formatDate(r.deadline)}`;
+}
+
+function ProjectGroup({
+  title,
   outcome,
-  setOutcome,
+  rows,
+  tasks,
   showPerson,
+  empty,
+  open = false,
+  note,
 }: {
+  title: string;
+  outcome: DashOutcome;
   rows: DashRow[];
-  outcome: DashOutcome | "";
-  setOutcome: (o: DashOutcome | "") => void;
+  tasks: Record<string, ProjectTask[]>;
   showPerson: boolean;
+  empty: string;
+  /** Abierto de entrada. */
+  open?: boolean;
+  note?: string;
 }) {
-  const [limit, setLimit] = useState(30);
-  const list = rows
-    .filter((r) => !outcome || r.outcome === outcome)
-    .sort((a, b) => ORDER[a.outcome] - ORDER[b.outcome] || a.deadline.localeCompare(b.deadline));
-  const counts = countRows(rows);
-
+  const [limit, setLimit] = useState(15);
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold text-brand-navy">Proyectos del mes</h2>
-          <p className="text-xs text-slate-400">
-            Según su fecha estimada de cierre. Primero los que requieren seguimiento. Clic en un estado para filtrar.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {PROJECT_OUTCOMES.map((o) => (
-            <button
-              key={o}
-              type="button"
-              aria-pressed={outcome === o}
-              onClick={() => setOutcome(outcome === o ? "" : o)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-                outcome === o ? "border-brand-navy bg-brand-navy text-white" : "border-slate-200 text-slate-600 hover:border-brand-cyan"
-              }`}
-            >
-              <span className="inline-block h-2 w-2 rounded-sm" style={{ background: COLOR[o] }} />
-              {LABEL[o]} · {counts[o]}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {list.length === 0 ? (
-        <p className="mt-4 text-sm italic text-slate-400">No hay proyectos con estos filtros.</p>
+    <details open={open} className="group mt-3 first:mt-0">
+      <summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-bold text-slate-700">
+        <span className="inline-block w-3 text-xs text-slate-400 transition group-open:rotate-90">▶</span>
+        <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COLOR[outcome] }} />
+        {title}
+        {note && <span className="text-xs font-normal text-slate-400">· {note}</span>}
+      </summary>
+      {rows.length === 0 ? (
+        <p className="py-1 pl-5 text-sm italic text-slate-400">{empty}</p>
       ) : (
-        <div className="mt-4 divide-y divide-slate-100">
-          {list.slice(0, limit).map((r) => (
-            <TaskItem key={r.key} row={r} showPerson={showPerson} />
+        <div className="divide-y divide-slate-100 pl-5">
+          {rows.slice(0, limit).map((r) => (
+            <ProjectItem key={r.key} row={r} tasks={tasks[r.key] ?? []} showPerson={showPerson} />
           ))}
         </div>
       )}
-      {list.length > limit && (
-        <button
-          type="button"
-          onClick={() => setLimit(limit + 30)}
-          className="mt-3 text-sm font-medium text-brand-navy hover:underline"
-        >
-          Ver más ({list.length - limit} restantes)
+      {rows.length > limit && (
+        <button type="button" onClick={() => setLimit(limit + 30)} className="mt-1 pl-5 text-sm font-medium text-brand-navy hover:underline">
+          Ver más ({rows.length - limit} restantes)
         </button>
       )}
-    </section>
+    </details>
   );
 }
 
-function TaskItem({ row, showPerson }: { row: DashRow; showPerson: boolean }) {
+/** Un proyecto: clic para ver qué tareas lo están atrasando. */
+function ProjectItem({ row, tasks, showPerson }: { row: DashRow; tasks: ProjectTask[]; showPerson: boolean }) {
+  const [open, setOpen] = useState(false);
+  const lateOpen = tasks.filter((t) => t.open && t.late);
+  const waiting = tasks.filter((t) => t.open && !t.late && t.waitingFor);
+  const pending = tasks.filter((t) => t.open && !t.late && !t.waitingFor);
+  const lateClosed = tasks.filter((t) => !t.open && t.late);
   const needsComment = row.outcome === "tarde" || row.outcome === "vencida";
+  // Un proyecto terminado ya está en seguimiento: lo que le quede abierto no lo atrasa
+  const badge = !row.open
+    ? row.outcome === "tarde" && lateClosed.length
+      ? `${lateClosed.length} ${lateClosed.length === 1 ? "tarea se atrasó" : "tareas se atrasaron"}`
+      : ""
+    : lateOpen.length
+        ? `${lateOpen.length} ${lateOpen.length === 1 ? "tarea atrasada" : "tareas atrasadas"}`
+        : row.open && tasks.length
+          ? `${tasks.length} ${tasks.length === 1 ? "tarea pendiente" : "tareas pendientes"}`
+          : "";
+
   return (
-    <div className="py-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <Link href={row.href || "/"} className="text-sm font-medium text-slate-800 hover:text-brand-cyan hover:underline">
-            {row.title}
-          </Link>
-          <p className="text-xs text-slate-400">
-            {[showPerson ? row.person : "", row.module, row.client, row.phase].filter(Boolean).join(" · ")}
-          </p>
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">
-          <span className="inline-block h-2 w-2 rounded-sm" style={{ background: COLOR[row.outcome] }} />
-          {LABEL[row.outcome]}
-          {row.daysLate > 0 ? ` · ${row.daysLate} ${row.daysLate === 1 ? "día hábil" : "días hábiles"}` : ""}
+    <div className="py-2">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex w-full flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded-md text-left hover:bg-slate-50"
+      >
+        <span className="min-w-0">
+          <span className="mr-1.5 inline-block w-3 text-xs text-slate-400">{open ? "▾" : "▸"}</span>
+          <span className="text-sm font-medium text-slate-800">{row.title}</span>
+          <span className="ml-1.5 text-xs text-slate-400">
+            {[row.module, row.client, showPerson ? row.person : "", row.phase].filter(Boolean).join(" · ")}
+          </span>
         </span>
-      </div>
-      <p className="mt-1 text-xs text-slate-500">
-        {row.start ? `Inicio: ${formatDate(row.start)} · ` : ""}
-        Cierre estimado: {formatDate(row.deadline)}
-        {row.closedAt ? ` · cerrado el ${formatDate(row.closedAt)}` : row.outcome !== "por_vencer" ? " · sigue abierto" : ""}
-      </p>
-      {needsComment && (
-        <div className="mt-2 max-w-3xl">
-          <p className="text-[11px] font-semibold text-slate-400">Comentario del responsable</p>
-          {row.canComment ? (
-            <EditableField
-              value={row.context}
-              onSave={(v) => updateProjectContextAction(row.key, v)}
-              multiline
-              rows={2}
-              placeholder="Contexto del proyecto (p. ej. el cliente movió la fecha de entrega)"
-            />
-          ) : row.context ? (
-            <p className="text-sm text-slate-700">{row.context}</p>
+        <span className="flex shrink-0 items-baseline gap-2 text-xs">
+          {badge && (
+            <span className={(row.open && lateOpen.length) || (!row.open && lateClosed.length) ? "font-semibold text-[#9a3412]" : "text-slate-500"}>
+              {badge}
+            </span>
+          )}
+          <span className="text-slate-500">{projectStatus(row)}</span>
+        </span>
+      </button>
+
+      {open && (
+        <div className="mt-2 ml-5 space-y-2 rounded-lg border border-slate-100 bg-slate-50/60 p-3">
+          <p className="text-xs text-slate-500">
+            {row.start ? `Inicio: ${formatDate(row.start)} · ` : ""}
+            Fecha estimada de cierre: {formatDate(row.deadline)}
+            {row.closedAt ? ` · terminado el ${formatDate(row.closedAt)}` : " · sigue abierto"}
+            {" · "}
+            <Link href={row.href || "/"} className="font-semibold text-brand-navy hover:underline">
+              Abrir el proyecto →
+            </Link>
+          </p>
+
+          {row.open ? (
+            <>
+              <TaskLines title="Tareas atrasadas" color={COLOR.vencida} list={lateOpen} project={row.title} />
+              <TaskLines title="En espera de alguien más" color={COLOR.bloqueada} list={waiting} project={row.title} />
+              <TaskLines
+                title={lateOpen.length ? "Pendientes en plazo" : "Lo que falta para cerrarlo"}
+                color={COLOR.por_vencer}
+                list={pending}
+                project={row.title}
+              />
+              {tasks.length === 0 && (
+                <p className="text-sm italic text-slate-500">
+                  No hay tareas abiertas de este proyecto en el CRM. Revisa en la ficha qué entregable o paso falta marcar.
+                </p>
+              )}
+              {row.outcome === "vencida" && lateOpen.length === 0 && tasks.length > 0 && (
+                <p className="text-xs text-slate-500">Ninguna tarea está vencida, pero el proyecto ya pasó su fecha de cierre.</p>
+              )}
+            </>
+          ) : row.outcome === "tarde" ? (
+            lateClosed.length ? (
+              <TaskLines title="Tareas que se cerraron tarde" color={COLOR.tarde} list={lateClosed} project={row.title} />
+            ) : (
+              <p className="text-sm italic text-slate-500">No hay tareas registradas que se hayan cerrado tarde.</p>
+            )
           ) : (
-            <p className="text-sm italic text-slate-400">Sin comentarios.</p>
+            <p className="text-sm text-slate-500">Se terminó a tiempo. Ya está en seguimiento.</p>
           )}
-          {row.context && row.contextBy && (
-            <p className="text-[11px] text-slate-400">
-              {row.contextBy}
-              {row.contextAt ? ` · ${formatDate(mexicoDate(row.contextAt))}` : ""}
-            </p>
-          )}
+
+          {needsComment && <ProjectComment row={row} />}
         </div>
       )}
     </div>
+  );
+}
+
+function TaskLines({ title, color, list, project }: { title: string; color: string; list: ProjectTask[]; project: string }) {
+  if (list.length === 0) return null;
+  return (
+    <div>
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+        {title} · {list.length}
+      </p>
+      <ul className="mt-0.5 space-y-1">
+        {list.map((t) => (
+          <li key={t.key} className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+            <span className="min-w-0 text-slate-700">
+              <span className="mr-1.5 inline-block h-2 w-2 rounded-sm" style={{ background: color }} />
+              {taskTitle(t, project)}
+              <span className="ml-1.5 text-xs text-slate-400">{t.person}</span>
+              {t.waitingFor && <span className="ml-1.5 text-xs text-[#1d5fae]">⏸ depende de: {t.waitingFor}</span>}
+            </span>
+            <span className="shrink-0 text-xs text-slate-500">
+              {t.open
+                ? t.late
+                  ? `Vencía el ${formatDate(t.deadline)} · ${diasHabiles(t.daysLate)}`
+                  : t.deadline
+                    ? `Vence el ${formatDate(t.deadline)}`
+                    : "Sin fecha"
+                : `Vencía el ${formatDate(t.deadline)} · se cerró el ${formatDate(t.closedAt)}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ProjectComment({ row }: { row: DashRow }) {
+  return (
+    <div className="max-w-3xl border-t border-slate-200 pt-2">
+      <p className="text-[11px] font-semibold text-slate-400">Comentario del responsable</p>
+      {row.canComment ? (
+        <EditableField
+          value={row.context}
+          onSave={(v) => updateProjectContextAction(row.key, v)}
+          multiline
+          rows={2}
+          placeholder="Contexto del proyecto (p. ej. el cliente movió la fecha de entrega)"
+        />
+      ) : row.context ? (
+        <p className="text-sm text-slate-700">{row.context}</p>
+      ) : (
+        <p className="text-sm italic text-slate-400">Sin comentarios.</p>
+      )}
+      {row.context && row.contextBy && (
+        <p className="text-[11px] text-slate-400">
+          {row.contextBy}
+          {row.contextAt ? ` · ${formatDate(mexicoDate(row.contextAt))}` : ""}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Cierre del mes: los proyectos cuya fecha estimada de cierre cae en el
+ * mes, agrupados en terminados a tiempo, terminados con retraso y sin
+ * terminar. Los terminados ya están en seguimiento.
+ */
+function MonthClose({
+  period,
+  isCurrent,
+  rows,
+  tasks,
+  outcome,
+  showPerson,
+}: {
+  period: string;
+  isCurrent: boolean;
+  rows: DashRow[];
+  tasks: Record<string, ProjectTask[]>;
+  outcome: DashOutcome | "";
+  showPerson: boolean;
+}) {
+  const byDate = (a: DashRow, b: DashRow) => a.deadline.localeCompare(b.deadline);
+  const onTime = rows.filter((r) => r.outcome === "a_tiempo").sort(byDate);
+  const late = rows.filter((r) => r.outcome === "tarde").sort((a, b) => b.daysLate - a.daysLate || byDate(a, b));
+  const unfinished = rows.filter((r) => r.outcome === "vencida").sort((a, b) => b.daysLate - a.daysLate || byDate(a, b));
+  const pendingThisMonth = rows.filter((r) => r.outcome === "por_vencer").length;
+  const show = (o: DashOutcome) => outcome === "" || outcome === o;
+  const month = periodLabel(period);
+  return (
+    <Card
+      title={`Cierre de ${month}`}
+      subtitle={`Proyectos que debían cerrarse en ${month}: cuáles se terminaron a tiempo y cuáles no. Los terminados ya están en seguimiento.${
+        isCurrent
+          ? ` El mes sigue en curso${pendingThisMonth ? `: ${pendingThisMonth} ${pendingThisMonth === 1 ? "proyecto todavía está" : "proyectos todavía están"} en plazo` : ""}.`
+          : ""
+      }`}
+    >
+      {show("a_tiempo") && (
+        <ProjectGroup
+          title={`Terminados a tiempo · ${onTime.length}`}
+          outcome="a_tiempo"
+          rows={onTime}
+          tasks={tasks}
+          showPerson={showPerson}
+          empty="Ningún proyecto del mes se ha terminado a tiempo todavía."
+          open={outcome === "a_tiempo"}
+        />
+      )}
+      {show("tarde") && (
+        <ProjectGroup
+          title={`Terminados con retraso · ${late.length}`}
+          outcome="tarde"
+          rows={late}
+          tasks={tasks}
+          showPerson={showPerson}
+          empty="Ningún proyecto del mes se terminó con retraso."
+          open={late.length > 0}
+        />
+      )}
+      {show("vencida") && (
+        <ProjectGroup
+          title={`Sin terminar · ${unfinished.length}`}
+          note="pasó su fecha y siguen abiertos"
+          outcome="vencida"
+          rows={unfinished}
+          tasks={tasks}
+          showPerson={showPerson}
+          empty="Ningún proyecto del mes quedó sin terminar."
+          open={unfinished.length > 0}
+        />
+      )}
+    </Card>
   );
 }
