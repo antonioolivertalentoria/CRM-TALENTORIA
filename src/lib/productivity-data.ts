@@ -1,6 +1,6 @@
 import { isDemoMode } from "@/lib/demo/mock";
 import { addDays } from "@/lib/format";
-import { projectDaysLate, projectKeyOfTask, projectOutcome, type ProjectInfo } from "@/lib/projects";
+import { isOverdue, projectDaysLate, projectKeyOfTask, projectOutcome, type ProjectInfo } from "@/lib/projects";
 import { loadProjectTracking, loadProjects } from "@/lib/projects-data";
 import {
   NO_ASSIGNEE,
@@ -109,7 +109,8 @@ export type ProductivityData = {
   rows: DashRow[];
   /**
    * Proyectos abiertos HOY (atrasados y en plazo), sin importar el mes de su
-   * fecha: el panorama general. Los terminados no están aquí: pasan a
+   * fecha (también los que vencieron antes de empezar la medición, que no
+   * cuentan en el porcentaje): el panorama general. Los terminados no están aquí: pasan a
    * seguimiento y solo cuentan en el cierre de su mes.
    */
   active: DashRow[];
@@ -118,7 +119,7 @@ export type ProductivityData = {
   /** Tareas de la bitácora: solo para la gráfica "Tareas por semana". */
   taskRows: DashRow[];
   /** Proyectos abiertos sin fecha estimada de cierre (hay que capturarla). */
-  undated: { key: string; title: string; module: string; person: string; href: string }[];
+  undated: { key: string; title: string; client: string; module: string; person: string; href: string }[];
   /** Migración 030 corrida (comentarios y alertas por proyecto). */
   projectsReady: boolean;
   agreements: (PersonAgreement & { period: string })[];
@@ -239,12 +240,13 @@ export async function loadProductivity(
     if (!seesAll && pr.owner !== me) continue;
     const o = projectOutcome(pr, today);
     if (o === "sin_fecha") {
-      undated.push({ key: pr.key, title: pr.name, module: pr.division, person, href: pr.href });
+      undated.push({ key: pr.key, title: pr.name, client: pr.client, module: pr.division, person, href: pr.href });
       continue;
     }
     if (!pr.due) continue;
     // Panorama de hoy: todo lo abierto que se mide, sea del mes que sea
     if (o === "vencida" || o === "por_vencer") active.push(toRow(pr, o, person));
+    else if (o === "previa" && isOverdue(pr, today)) active.push({ ...toRow(pr, "vencida", person), unmeasured: true });
     const p = monthOf(effectiveDeadline(pr.due));
     if (!months.includes(p)) continue;
     if (!(PROJECT_OUTCOMES as string[]).includes(o)) {
@@ -277,7 +279,7 @@ export async function loadProductivity(
 
   // Personas en orden alfabético; "Sin responsable" al final
   const people = seesAll
-    ? [...new Set([...rows, ...active, ...taskRows].map((r) => r.person))].sort((a, b) =>
+    ? [...new Set([...rows, ...active, ...undated, ...taskRows].map((r) => r.person))].sort((a, b) =>
         a === NO_ASSIGNEE ? 1 : b === NO_ASSIGNEE ? -1 : a.localeCompare(b, "es")
       )
     : [me];

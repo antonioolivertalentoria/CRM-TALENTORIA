@@ -157,7 +157,7 @@ export default async function ProductivityPage({
             <dt className="font-semibold text-slate-700">Cuándo se cierra cada proyecto</dt>
             <dd className="text-slate-600">
               Capacitación: al enviar los entregables (manual, constancias, insignias, DC-3, encuesta e informe); de ahí
-              pasa a seguimiento. Consultoría: al enviar los entregables finales. Reclutamiento: con «Ingreso confirmado»;
+              pasa a seguimiento. Mientras le quede una sesión por impartir, no se cierra. Consultoría: al enviar los entregables finales. Reclutamiento: con «Ingreso confirmado»;
               de ahí entra en seguimiento. Psicometría: al entregar el último reporte. El seguimiento ya no cuenta para el
               indicador.
             </dd>
@@ -176,7 +176,8 @@ export default async function ProductivityPage({
             <dd className="text-slate-600">
               Cada proyecto pertenece al mes de su fecha estimada de cierre. No entran los cancelados, los pausados, las
               propuestas ni los que debían cerrarse antes del {formatDate(PROJECTS_START)}, cuando empezó la medición por
-              proyectos.
+              proyectos. Si uno de esos proyectos sigue abierto, aparece entre los atrasados para que no se pierda, aunque no
+              cuenta en el porcentaje.
             </dd>
           </div>
           <div>

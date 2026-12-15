@@ -98,7 +98,7 @@ export function ProductivityDashboard({
   /** Tareas de la bitácora: solo para la gráfica "Tareas por semana". */
   taskRows: DashRow[];
   /** Proyectos abiertos sin fecha estimada de cierre. */
-  undated: { key: string; title: string; module: string; person: string; href: string }[];
+  undated: { key: string; title: string; client: string; module: string; person: string; href: string }[];
   months: string[];
   period: string;
   seesAll: boolean;
@@ -114,8 +114,8 @@ export function ProductivityDashboard({
   const [outcome, setOutcome] = useState<DashOutcome | "">("");
 
   const modules = useMemo(
-    () => [...new Set([...rows, ...active].map((r) => r.module || "Otros"))].sort((a, b) => a.localeCompare(b, "es")),
-    [rows, active]
+    () => [...new Set([...rows, ...active, ...undated].map((r) => r.module || "Otros"))].sort((a, b) => a.localeCompare(b, "es")),
+    [rows, active, undated]
   );
 
   const scoped = useMemo(
@@ -130,7 +130,9 @@ export function ProductivityDashboard({
       ),
     [taskRows, period, person, module]
   );
-  const undatedScoped = undated.filter((u) => (!person || u.person === person) && (!module || u.module === module));
+  const undatedScoped = undated
+    .filter((u) => (!person || u.person === person) && (!module || u.module === module))
+    .sort((a, b) => a.client.localeCompare(b.client, "es") || a.title.localeCompare(b.title, "es"));
   const activeScoped = useMemo(
     () => active.filter((r) => (!person || r.person === person) && (!module || (r.module || "Otros") === module)),
     [active, person, module]
@@ -317,6 +319,29 @@ export function ProductivityDashboard({
         </Card>
       )}
 
+      {/* Abiertos que no se pueden medir: todos, con su cliente */}
+      {undatedScoped.length > 0 && (outcome === "" || outcome === "por_vencer") && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-semibold">
+            {plural(undatedScoped.length, "proyecto abierto no tiene", "proyectos abiertos no tienen")} fecha estimada de
+            cierre, así que todavía no se {undatedScoped.length === 1 ? "puede" : "pueden"} medir:
+          </p>
+          <ul className="mt-2 grid gap-x-6 gap-y-1 md:grid-cols-2">
+            {undatedScoped.map((u) => (
+              <li key={u.key}>
+                <Link href={u.href} className="underline hover:text-brand-navy">
+                  {u.client ? `${u.client} · ${u.title}` : u.title}
+                </Link>{" "}
+                <span className="text-xs text-amber-700">
+                  ({u.module}
+                  {teamView ? ` · ${u.person}` : ""})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Cierre del mes: qué se terminó a tiempo y qué no */}
       {outcome !== "por_vencer" && (
         <MonthClose
@@ -327,29 +352,6 @@ export function ProductivityDashboard({
           outcome={outcome}
           showPerson={teamView}
         />
-      )}
-
-      {undatedScoped.length > 0 && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-          <p className="font-semibold">
-            {plural(undatedScoped.length, "proyecto abierto no tiene", "proyectos abiertos no tienen")} fecha estimada de
-            cierre, así que todavía no se pueden medir:
-          </p>
-          <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-1">
-            {undatedScoped.slice(0, 12).map((u) => (
-              <li key={u.key}>
-                <Link href={u.href} className="underline hover:text-brand-navy">
-                  {u.title}
-                </Link>{" "}
-                <span className="text-xs text-amber-700">
-                  ({u.module}
-                  {teamView ? ` · ${u.person}` : ""})
-                </span>
-              </li>
-            ))}
-            {undatedScoped.length > 12 && <li className="text-xs">y {undatedScoped.length - 12} más</li>}
-          </ul>
-        </div>
       )}
 
       {/* Tendencia y carga semanal */}
@@ -1287,6 +1289,7 @@ function ProjectItem({ row, tasks, showPerson }: { row: DashRow; tasks: ProjectT
             {row.start ? `Inicio: ${formatDate(row.start)} · ` : ""}
             Fecha estimada de cierre: {formatDate(row.deadline)}
             {row.closedAt ? ` · terminado el ${formatDate(row.closedAt)}` : " · sigue abierto"}
+            {row.unmeasured ? " · debía cerrarse antes de que empezara la medición, así que no cuenta en el porcentaje" : ""}
             {" · "}
             <Link href={row.href || "/"} className="font-semibold text-brand-navy hover:underline">
               Abrir el proyecto →

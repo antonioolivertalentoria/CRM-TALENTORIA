@@ -329,6 +329,8 @@ export type DashRow = {
   /** Solo en proyectos: fecha de inicio y fase en la que va. */
   start?: string | null;
   phase?: string;
+  /** Debía cerrarse antes de empezar la medición: se ve, pero no cuenta en el porcentaje. */
+  unmeasured?: boolean;
 };
 
 /**

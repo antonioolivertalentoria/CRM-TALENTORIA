@@ -1,5 +1,6 @@
 import {
   consultingProject,
+  isOverdue,
   projectDaysLate,
   projectOutcome,
   psychometricProject,
@@ -66,10 +67,13 @@ export async function loadProjectTracking(supabase: any): Promise<{ ready: boole
 
 export type OverdueProject = ProjectInfo & { daysLate: number };
 
-/** Proyectos vencidos (pasó su fecha y siguen abiertos), primero los más atrasados. */
+/**
+ * Proyectos vencidos (pasó su fecha y siguen abiertos), primero los más
+ * atrasados. Incluye los que vencieron antes de que empezara la medición.
+ */
 export function overdueProjects(projects: ProjectInfo[], today: string): OverdueProject[] {
   return projects
-    .filter((p) => projectOutcome(p, today) === "vencida")
+    .filter((p) => isOverdue(p, today))
     .map((p) => ({ ...p, daysLate: projectDaysLate(p, today) }))
     .sort((a, b) => b.daysLate - a.daysLate);
 }

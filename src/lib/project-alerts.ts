@@ -2,7 +2,7 @@ import { LOGISTICS_OWNER } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
 import { isMuted } from "@/lib/mail";
 import { effectiveDeadline, mexicoToday } from "@/lib/productivity";
-import { trainingDates, trainingPendingDeliveries } from "@/lib/projects";
+import { PROJECTS_START, trainingDates, trainingDelivered } from "@/lib/projects";
 import { loadProjectTracking, loadProjects, overdueProjects } from "@/lib/projects-data";
 
 /**
@@ -30,7 +30,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 /**
  * Barrido diario: capacitaciones que ya se cerraron de hecho (pasó su
- * última sesión y no queda entregable pendiente) pero siguen "Confirmada"
+ * última sesión y no queda sesión por agendar ni entregable pendiente) pero siguen "Confirmada"
  * o "En curso" porque nadie tocó la ficha después. Pasan a "En
  * seguimiento" (o "Finalizada" si ya no hay seguimientos) con su fecha de
  * cierre. El cierre normal lo hace syncTrainingClose al guardar un campo.
@@ -43,7 +43,7 @@ export async function closeDeliveredTrainings(supabase: any): Promise<string[]> 
   for (const t of (data ?? []) as any[]) {
     if (t.status !== "Confirmada" && t.status !== "En curso") continue;
     const { last } = trainingDates(t.sessions);
-    if (!last || last > today || trainingPendingDeliveries(t).length > 0) continue;
+    if (!trainingDelivered(t, today)) continue;
     const followUpsDone =
       t.kind === "Team building" || (t.seguimiento_20 !== "Pendiente" && t.seguimiento_30 !== "Pendiente");
     const status = followUpsDone ? "Finalizada" : "En seguimiento";
@@ -75,6 +75,8 @@ export async function sendProjectAlerts(
   let sent = 0;
 
   for (const pr of overdueProjects(projects, today)) {
+    // Lo que venció antes de empezar la medición se ve en el CRM, sin correo
+    if ((pr.due as string) < PROJECTS_START) continue;
     const due = effectiveDeadline(pr.due as string);
     if (tracking.byKey.get(pr.key)?.alert_due === due) continue; // ya se avisó de esta fecha
 

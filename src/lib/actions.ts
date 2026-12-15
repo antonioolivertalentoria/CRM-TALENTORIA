@@ -28,7 +28,7 @@ import { ledgerServiceClient, syncTaskLedger } from "@/lib/task-ledger";
 import { psychometricPhase } from "@/lib/psychometric-tasks";
 import { isDemoMode } from "@/lib/demo/mock";
 import { mexicoToday, seesAllProductivity } from "@/lib/productivity";
-import { trainingDates, trainingPendingDeliveries } from "@/lib/projects";
+import { trainingDelivered } from "@/lib/projects";
 import { loadProjects } from "@/lib/projects-data";
 import type { ConsultingAttachment, ConsultingChange, ConsultingInput, ConsultingMilestone, ConsultingSession, MarketingLead, MarketingPage, MarketingSend, MarketingStep, MarketingUrl, PsychometricPerson, RecruitmentAttachment, RecruitmentCandidate, RecruitmentVacancy, Subtask, TaskAttachment, TaskProgress, TaskProgressNote, TimeEntry, TrainingAttachment, TrainingRequest } from "@/lib/types";
 
@@ -742,8 +742,7 @@ async function syncTrainingClose(
 
     const today = mexicoToday();
     const isTB = t.kind === "Team building";
-    const { last } = trainingDates(t.sessions);
-    const delivered = !!last && last <= today && trainingPendingDeliveries(t).length === 0;
+    const delivered = trainingDelivered(t, today);
     const followUpsDone = isTB || (t.seguimiento_20 !== "Pendiente" && t.seguimiento_30 !== "Pendiente");
     const update: Record<string, string | null> = {};
 
@@ -761,7 +760,7 @@ async function syncTrainingClose(
         update.status = "Finalizada";
       }
     } else if (t.status === "En seguimiento") {
-      // Se regresó un entregable a Pendiente: el proyecto se reabre
+      // Se regresó un entregable a Pendiente o se agendó otra sesión: se reabre
       update.closed_at = null;
       update.status = "En curso";
     }
@@ -849,6 +848,8 @@ export async function addSessionAction(trainingId: string) {
     await supabase.from("sessions").insert(withoutTimezone(row));
   }
   await logActivity(supabase, "creó", "sesión", trainingId, `agregó la sesión ${nextNumber}`);
+  await syncTrainingClose(supabase, trainingId);
+  revalidatePath("/productividad");
   revalidatePath(`/capacitaciones/${trainingId}`);
 }
 
@@ -940,6 +941,12 @@ export async function updateSessionField(
     await logActivity(supabase, "cambió", "sesión", trainingId, `puso la sesión ${s?.session_number ?? ""} en ${value}`);
   }
 
+  // Agendar, mover, impartir o cancelar una sesión mueve el cierre del proyecto
+  if (field === "session_date" || field === "status") {
+    await syncTrainingClose(supabase, trainingId);
+    revalidatePath("/productividad");
+  }
+
   revalidatePath(`/capacitaciones/${trainingId}`);
   revalidatePath("/");
 
@@ -1007,7 +1014,9 @@ export async function deleteSessionAction(id: string, trainingId: string, notify
   else await syncSessionEvent(supabase, id, "cancel", { to: "content_owner" });
   await supabase.from("sessions").delete().eq("id", id);
   await logActivity(supabase, "eliminó", "sesión", trainingId, `eliminó la sesión ${s?.session_number ?? ""}`);
+  await syncTrainingClose(supabase, trainingId);
   revalidatePath(`/capacitaciones/${trainingId}`);
+  revalidatePath("/productividad");
 }
 
 // ---------------- Materiales ----------------
