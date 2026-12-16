@@ -27,9 +27,9 @@ export async function login(
   }
 
   revalidatePath("/", "layout");
-  // Solo ligas de tareas (las del correo): nada de redirigir a otro sitio
+  // Solo ligas de tareas y de capacitaciones (las del correo): nada de redirigir a otro sitio
   const next = String(formData.get("next") ?? "");
-  redirect(/^\/tareas(?:[/?]|$)/.test(next) ? next : "/");
+  redirect(/^\/(?:tareas(?:[/?]|$)|capacitaciones\/[0-9a-f-]{36}$)/.test(next) ? next : "/");
 }
 
 export async function logout() {

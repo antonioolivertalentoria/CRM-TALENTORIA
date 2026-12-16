@@ -93,7 +93,7 @@ activity_log  (quién hizo qué; se limpia a 90 días desde el cron)
 | `sessions` | Sesiones de cada capacitación | `training_id`, número, fecha, horario (inicio/cierre, duración calculada) en la hora de la sede con su **`timezone`** (migración 019), **facilitador propio por sesión**, modalidad (Online/Presencial/Híbrida), plataforma, liga, inscritos/asistentes |
 | `materials` | Materiales del proyecto (links a Drive) | tipo (PPT, manuales…), quién lo hace (`maker`), quién lo revisa (`reviewer`), estado (Pendiente → En proceso → Por revisar → Listo), fecha límite |
 | `material_comments` | Comentarios de revisión | autor, texto |
-| `custom_tasks` | Tareas capturadas a mano | título, detalles, para quién (`assignee`), quién la pidió (`requested_by`), `client_id` opcional (`null` = "marca blanca / interno"), fecha límite, estado (Pendiente/Completada), **`notify_on_complete`** (correo a quien la pidió al completarse) |
+| `custom_tasks` | Tareas capturadas a mano | título, detalles, para quién (`assignee`), quién la pidió (`requested_by`), `client_id` opcional (`null` = "marca blanca / interno"), **`training_id`** opcional (migración 032: la capacitación o el team building al que pertenece), fecha límite, estado (Pendiente/Completada), **`notify_on_complete`** (correo a quien la pidió al completarse) |
 | `task_attachments` | Archivos adjuntos de una tarea propia | `task_id`, `storage_path` (ruta en el bucket), nombre original, tamaño, tipo, quién lo subió, **`category`** (`insumo` = material para trabajar, `entregable` = resultado que se entrega) |
 | `subtasks` | Partes de una tarea propia | `task_id`, título, fecha opcional, `done`, `position`; alimentan el medidor de avance ("2 de 5") |
 | `facilitators` | Catálogo de facilitadores | nombre, `is_internal` (interno = contenido a 7 días; externo = 14), `active` y **`email`** (para invitarle a los eventos de calendario); se administra en `/facilitadores` |
@@ -102,7 +102,7 @@ activity_log  (quién hizo qué; se limpia a 90 días desde el cron)
 | `task_progress_notes` | Bitácora de "esto fue lo que hice" | `task_key`, texto, autor y fecha; la última anotación se ve en la fila de la tarea, en el recordatorio diario y en el reporte semanal |
 | `activity_log` | Registro de actividad | actor, acción, entidad y resumen legible; el cron diario borra lo de más de 90 días |
 | `training_requests` | Peticiones de un team building (gafetes, tarjetas…) | `training_id`, título, responsable, fecha, `done`; las pendientes salen en "Mis tareas" como tipo "Petición" |
-| `training_attachments` | Archivos de un team building y cotización de una capacitación | igual que `task_attachments` pero colgado de `trainings`; bucket "adjuntos", ruta `teambuildings/<id>/` (team building) o `capacitaciones/<id>/cotizacion/` (la cotización, que sale junto a Temario y Lista de participantes) |
+| `training_attachments` | Archivos de un team building o de una capacitación y cotización | igual que `task_attachments` pero colgado de `trainings`; bucket "adjuntos", ruta `teambuildings/<id>/` (team building), `capacitaciones/<id>/archivos/` o `capacitaciones/<id>/cotizacion/` (la cotización, que sale junto a Temario y Lista de participantes) |
 | `consulting_projects` | Proyecto de consultoría (módulo propio, migración 013) | cliente, fase, líder/equipo/comercial/operaciones, alcance, horas contratadas, reuniones de arranque y entrega (con invitación de calendario) y checklist del Mapa del Proceso |
 | `consulting_sessions` | Sesiones libres del proyecto de consultoría (migración 017) | título, fecha, horario, modalidad, quién la lleva, liga/lugar y estado; cada una con fecha y hora manda su invitación de calendario. Arranque y entrega siguen en el proyecto porque de sus fechas cuelgan los plazos del mapa |
 | `consulting_milestones` | Hitos del plan de trabajo | responsable, fecha, horas estimadas, estado (Pendiente→En curso→Por revisar→Entregado); "Por revisar" dispara la revisión técnica de Operaciones |
@@ -138,6 +138,12 @@ Bucket **privado** `adjuntos`, con tope de **20 MB por archivo**; los archivos v
 - **Liga fija `/tareas/archivo/<id>`** (11-dic-2026): como la URL firmada vence, el correo de
   "Tarea completada" y la lista de completadas usan esta ruta, que no vence, revisa la sesión y
   firma una URL nueva en cada clic. Sin sesión pasa por `/login` y regresa al archivo.
+- **Archivos de la capacitación** (migración 032, 15-dic-2026): la ficha (`#archivos`) muestra
+  los pedidos ligados con `custom_tasks.training_id` y sus archivos, además de los que se suben
+  ahí mismo. El botón «Pedir constancias, DC-3 o gafetes» abre `/tareas?capacitacion=<id>` con
+  América, el cliente y la capacitación ya elegidos. Qué archivos cuentan como resultado lo
+  decide `taskResults()` en `lib/task-files.ts`. Al borrar una tarea ligada, sus entregables se
+  copian a `training_attachments` y se quedan en la ficha.
 - Al borrar una tarea o un adjunto, el archivo también se borra del bucket (la cascada de la
   base solo elimina la fila, no el objeto en Storage).
 - El plan gratuito de Supabase da **1 GB** de almacenamiento total. Para material pesado

@@ -49,11 +49,11 @@ export async function proxy(request: NextRequest) {
 
   if (!user && !isLogin) {
     const url = request.nextUrl.clone();
-    // Las ligas del correo de tareas regresan a su destino después de entrar
+    // Las ligas del correo de tareas y las de capacitaciones regresan a su destino después de entrar
     const target = url.pathname + url.search;
     url.pathname = "/login";
     url.search = "";
-    if (target.startsWith("/tareas")) url.searchParams.set("next", target);
+    if (/^\/(tareas|capacitaciones\/)/.test(target)) url.searchParams.set("next", target);
     return NextResponse.redirect(url);
   }
   // Usuario invitado (migración 022): solo ve Marketing y sus tareas. La
