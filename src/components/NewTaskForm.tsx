@@ -6,6 +6,8 @@ import { createClient } from "@/lib/supabase/client";
 import { createCustomTaskAction, registerAttachmentAction } from "@/lib/actions";
 import { ATTACHMENTS_BUCKET, MAX_ATTACHMENT_MB } from "@/lib/constants";
 import { formatSize } from "./TaskAttachments";
+import { TrainingPicker } from "./TrainingPicker";
+import { DOCUMENT_REQUEST, type TrainingOption } from "@/lib/task-files";
 
 const input =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-cyan focus:ring-2 focus:ring-brand-cyan/30";
@@ -30,12 +32,33 @@ export function NewTaskForm({
   people,
   clients,
   currentUser = "",
+  trainings = [],
+  initialTrainingId = "",
+  initialAssignee = "",
 }: {
   people: string[];
   clients: { id: string; company: string }[];
   currentUser?: string;
+  trainings?: TrainingOption[];
+  /** Llega desde la ficha ("Pedir constancias…"): abre el formulario ya ligado. */
+  initialTrainingId?: string;
+  initialAssignee?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const initial = trainings.find((t) => t.id === initialTrainingId);
+  const [open, setOpen] = useState(Boolean(initial));
+  const [title, setTitle] = useState("");
+  const [clientId, setClientId] = useState(initial?.client_id ?? "");
+  const [trainingId, setTrainingId] = useState(initial?.id ?? "");
+  const [notify, setNotify] = useState(Boolean(initial));
+  const missingTraining = !trainingId && DOCUMENT_REQUEST.test(title);
+
+  const reset = () => {
+    setTitle("");
+    setClientId("");
+    setTrainingId("");
+    setNotify(false);
+  };
+
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -89,6 +112,9 @@ export function NewTaskForm({
 
       setFiles([]);
       setOpen(false);
+      reset();
+      // Quita ?capacitacion= para que recargar no vuelva a abrir el formulario
+      if (initial) router.replace("/tareas", { scroll: false });
       router.refresh();
     });
   };
@@ -115,11 +141,18 @@ export function NewTaskForm({
       <form action={submit} className="grid gap-3 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <label className="mb-1 block text-xs font-semibold text-slate-500">¿Qué hay que hacer? *</label>
-          <input name="title" required placeholder="Ej. Preparar propuesta de teambuilding" className={input} />
+          <input
+            name="title"
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={initial ? "Ej. DC-3 de los 29 participantes" : "Ej. Preparar propuesta de teambuilding"}
+            className={input}
+          />
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-500">Para quién es la tarea</label>
-          <select name="assignee" defaultValue={currentUser} className={input}>
+          <select name="assignee" defaultValue={(initial && initialAssignee) || currentUser} className={input}>
             <option value="">— Sin asignar</option>
             {people.map((p) => (
               <option key={p} value={p}>{p}</option>
@@ -130,15 +163,50 @@ export function NewTaskForm({
           <label className="mb-1 block text-xs font-semibold text-slate-500">Fecha límite</label>
           <input name="due_date" type="date" className={input} />
         </div>
-        <div className="sm:col-span-2">
+        <div>
           <label className="mb-1 block text-xs font-semibold text-slate-500">Cliente relacionado</label>
-          <select name="client_id" defaultValue="" className={input}>
+          <select
+            name="client_id"
+            value={clientId}
+            onChange={(e) => {
+              setClientId(e.target.value);
+              setTrainingId("");
+            }}
+            className={input}
+          >
             <option value="">Marca blanca / interno (sin cliente)</option>
             {clients.map((c) => (
               <option key={c.id} value={c.id}>{c.company}</option>
             ))}
           </select>
         </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-500">Capacitación o team building</label>
+          <TrainingPicker
+            trainings={trainings}
+            clientId={clientId}
+            value={trainingId}
+            onChange={(t) => {
+              setTrainingId(t?.id ?? "");
+              if (t) {
+                setClientId(t.client_id);
+                setNotify(true);
+              }
+            }}
+            className={input}
+          />
+        </div>
+        {(trainingId || missingTraining) && (
+          <p
+            className={`rounded-lg px-3 py-2 text-xs sm:col-span-2 ${
+              trainingId ? "bg-brand-cyan/10 text-brand-cyan-dark" : "bg-amber-50 text-amber-700"
+            }`}
+          >
+            {trainingId
+              ? "📁 Los archivos que se entreguen en esta tarea quedarán guardados también en la capacitación."
+              : "Elige la capacitación, para que los archivos queden guardados ahí cuando te los entreguen."}
+          </p>
+        )}
         <div className="sm:col-span-2">
           <label className="mb-1 block text-xs font-semibold text-slate-500">Detalles (opcional)</label>
           <textarea name="details" rows={3} placeholder="Contexto, links, lo que haga falta…" className={input + " resize-y"} />
@@ -149,6 +217,8 @@ export function NewTaskForm({
             <input
               type="checkbox"
               name="notify_on_complete"
+              checked={notify}
+              onChange={(e) => setNotify(e.target.checked)}
               className="h-4 w-4 rounded border-slate-300 accent-brand-cyan"
             />
             🔔 Avisarme por correo cuando se complete

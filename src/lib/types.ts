@@ -153,6 +153,8 @@ export type CustomTask = {
   assignee: string;
   requested_by: string;
   client_id: string | null;
+  /** Capacitación o team building al que pertenece (migración 032). */
+  training_id?: string | null;
   due_date: string | null;
   status: string;
   completed_at: string | null;

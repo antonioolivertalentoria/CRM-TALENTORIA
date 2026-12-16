@@ -83,6 +83,7 @@ const DEFAULTS: Record<string, Row> = {
     assignee: "",
     requested_by: "",
     client_id: null,
+    training_id: null,
     due_date: null,
     status: "Pendiente",
     completed_at: null,
@@ -505,6 +506,18 @@ export function createDemoClient() {
       },
       async signOut() {
         return { error: null };
+      },
+    },
+    storage: {
+      from() {
+        return {
+          async remove() {
+            return { data: [], error: null };
+          },
+          async createSignedUrl() {
+            return { data: null, error: { message: "En el modo demostración no se descargan archivos." } };
+          },
+        };
       },
     },
     from(table: string) {

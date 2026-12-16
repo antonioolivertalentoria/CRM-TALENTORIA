@@ -33,6 +33,8 @@ import {
 } from "@/lib/actions";
 import { formatDate, formatMinutes } from "@/lib/format";
 import { TaskAttachments } from "./TaskAttachments";
+import { TrainingPicker } from "./TrainingPicker";
+import type { TrainingOption } from "@/lib/task-files";
 import { FollowUpComposer } from "./FollowUpComposer";
 import type { ComputedTask } from "@/lib/tasks";
 import type {
@@ -305,6 +307,8 @@ function CustomTaskEditor({
   task,
   people,
   clients,
+  trainings,
+  currentUser,
   attachments,
   subtasks,
   onClose,
@@ -312,6 +316,8 @@ function CustomTaskEditor({
   task: CustomTask;
   people: string[];
   clients: { id: string; company: string }[];
+  trainings: TrainingOption[];
+  currentUser: string;
   attachments: TaskAttachment[];
   subtasks: Subtask[];
   onClose: () => void;
@@ -320,6 +326,7 @@ function CustomTaskEditor({
   const [details, setDetails] = useState(task.details);
   const [assignee, setAssignee] = useState(task.assignee);
   const [clientId, setClientId] = useState(task.client_id ?? "");
+  const [trainingId, setTrainingId] = useState(task.training_id ?? "");
   const [dueDate, setDueDate] = useState(task.due_date ?? "");
   const [notify, setNotify] = useState(task.notify_on_complete ?? false);
   const [error, setError] = useState("");
@@ -334,6 +341,7 @@ function CustomTaskEditor({
           details,
           assignee,
           client_id: clientId || null,
+          ...(trainingId !== (task.training_id ?? "") ? { training_id: trainingId || null } : {}),
           due_date: dueDate || null,
           notify_on_complete: notify,
         });
@@ -366,14 +374,34 @@ function CustomTaskEditor({
           <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">Fecha límite</label>
           <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={inputCls} />
         </div>
-        <div className="sm:col-span-2">
+        <div>
           <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">Cliente relacionado</label>
-          <select value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputCls}>
+          <select
+            value={clientId}
+            onChange={(e) => {
+              setClientId(e.target.value);
+              setTrainingId("");
+            }}
+            className={inputCls}
+          >
             <option value="">Marca blanca / interno (sin cliente)</option>
             {clients.map((c) => (
               <option key={c.id} value={c.id}>{c.company}</option>
             ))}
           </select>
+        </div>
+        <div>
+          <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">Capacitación o team building</label>
+          <TrainingPicker
+            trainings={trainings}
+            clientId={clientId}
+            value={trainingId}
+            onChange={(t) => {
+              setTrainingId(t?.id ?? "");
+              if (t) setClientId(t.client_id);
+            }}
+            className={inputCls}
+          />
         </div>
         <div className="sm:col-span-2">
           <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">Detalles</label>
@@ -394,7 +422,14 @@ function CustomTaskEditor({
           <SubtasksEditor taskId={task.id} subtasks={subtasks} />
         </div>
         <div className="sm:col-span-2">
-          <TaskAttachments taskId={task.id} attachments={attachments} />
+          <TaskAttachments
+            taskId={task.id}
+            attachments={attachments}
+            defaultCategory={
+              task.assignee === currentUser && task.requested_by !== currentUser ? "entregable" : "insumo"
+            }
+            trainingName={trainings.find((t) => t.id === task.training_id)?.name}
+          />
         </div>
       </div>
       {error && (
@@ -617,6 +652,7 @@ export function TasksList({
   tasks,
   people,
   clients = [],
+  trainings = [],
   attachmentsByTask = {},
   timeByTask = {},
   allTimeEntries = [],
@@ -629,6 +665,8 @@ export function TasksList({
   tasks: ComputedTask[];
   people: string[];
   clients?: { id: string; company: string }[];
+  /** Capacitaciones y team buildings, para ligar las tareas propias. */
+  trainings?: TrainingOption[];
   attachmentsByTask?: Record<string, TaskAttachment[]>;
   /** Registros de tiempo agrupados por task_key. */
   timeByTask?: Record<string, TimeEntry[]>;
@@ -976,6 +1014,17 @@ export function TasksList({
                         ) : (
                           <p className="text-xs text-slate-400">
                             {t.clientName}
+                            {t.custom?.training_id && (
+                              <>
+                                {" · "}
+                                <Link
+                                  href={`/capacitaciones/${t.custom.training_id}`}
+                                  className="hover:text-brand-cyan-dark hover:underline"
+                                >
+                                  {trainings.find((x) => x.id === t.custom?.training_id)?.name ?? "Capacitación"}
+                                </Link>
+                              </>
+                            )}
                             {t.requestedBy ? ` · Pidió: ${t.requestedBy}` : ""}
                             {t.details ? ` — ${t.details}` : ""}
                             {t.custom && (attachmentsByTask[t.custom.id]?.length ?? 0) > 0 && (
@@ -1144,6 +1193,8 @@ export function TasksList({
                           task={t.custom}
                           people={people}
                           clients={clients}
+                          trainings={trainings}
+                          currentUser={currentUser}
                           attachments={attachmentsByTask[t.custom.id] ?? []}
                           subtasks={subtasksByTask[t.custom.id] ?? []}
                           onClose={() => setEditing(null)}

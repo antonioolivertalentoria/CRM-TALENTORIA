@@ -8,6 +8,10 @@ export const MAX_ATTACHMENT_MB = 20;
 // cualquier archivo y se distingue por su carpeta (así no pidió migración).
 export const quoteFolder = (trainingId: string) => `capacitaciones/${trainingId}/cotizacion/`;
 
+// Quien hace las constancias, los DC-3 y los gafetes: a quien se le propone
+// el pedido que sale de la ficha de la capacitación.
+export const DOCUMENTS_MAKER = "América";
+
 export const TRAINING_STATUSES = [
   "Propuesta",
   "Confirmada",

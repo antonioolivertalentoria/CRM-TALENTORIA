@@ -9,6 +9,8 @@ import { computePsychometricTasks } from "@/lib/psychometric-tasks";
 import { loadPsychometricRequests } from "@/lib/psychometric-data";
 import { loadMarketingData } from "@/lib/marketing-data";
 import { todayISO } from "@/lib/format";
+import { DOCUMENTS_MAKER } from "@/lib/constants";
+import type { TrainingOption } from "@/lib/task-files";
 import { fetchFacilitators, internalFacilitatorNames } from "@/lib/facilitators";
 import { canSeeConsulting } from "@/lib/consulting-access";
 import { canSeeRecruitment } from "@/lib/recruitment-access";
@@ -41,8 +43,10 @@ export default async function TasksPage({
 }) {
   const supabase = await createClient();
   // Liga del correo "Tarea completada": abre el historial en esa tarea
-  const { completada } = await searchParams;
+  const { completada, capacitacion } = await searchParams;
   const focusId = typeof completada === "string" ? completada : "";
+  // Botón "Pedir constancias…" de la ficha: abre la tarea nueva ya ligada
+  const requestFor = typeof capacitacion === "string" ? capacitacion : "";
 
   // Bitácora del reporte de productividad, después de pintar la página
   after(async () => {
@@ -138,6 +142,17 @@ export default async function TasksPage({
     if (focused) completedTasks.push(focused as unknown as (typeof completedTasks)[number]);
   }
   const clients = (clientsData ?? []) as unknown as Pick<Client, "id" | "company">[];
+
+  // Capacitaciones y team buildings para ligar tareas: la más nueva primero
+  const trainingOptions: TrainingOption[] = trainings
+    .filter((t) => t.status !== "Cancelada" && t.clients)
+    .map((t) => ({
+      id: t.id,
+      name: t.short_name || t.official_name || "Sin nombre",
+      client_id: t.client_id,
+      company: t.clients?.company ?? "",
+    }))
+    .reverse();
 
   // Adjuntos agrupados por tarea, para pasarlos ya listos a cada fila
   const attachments = (attachmentsData ?? []) as unknown as TaskAttachment[];
@@ -251,6 +266,10 @@ export default async function TasksPage({
       </header>
 
       <NewTaskForm
+        key={`nueva-${requestFor}`}
+        trainings={trainingOptions}
+        initialTrainingId={requestFor}
+        initialAssignee={profiles.some((p) => p.full_name === DOCUMENTS_MAKER) ? DOCUMENTS_MAKER : ""}
         people={profiles.map((p) => p.full_name)}
         clients={clients}
         currentUser={currentProfile?.full_name ?? ""}
@@ -260,6 +279,7 @@ export default async function TasksPage({
         tasks={tasks}
         people={profiles.map((p) => p.full_name)}
         clients={clients}
+        trainings={trainingOptions}
         attachmentsByTask={attachmentsByTask}
         timeByTask={timeByTask}
         allTimeEntries={timeEntries}
@@ -271,7 +291,7 @@ export default async function TasksPage({
       />
 
       <CompletedCustomTasks
-        key={focusId}
+        key={`completadas-${focusId}`}
         tasks={completedTasks}
         attachmentsByTask={attachmentsByTask}
         focusId={focusId}

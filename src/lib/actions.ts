@@ -21,6 +21,7 @@ import {
 } from "@/lib/constants";
 import { isMuted } from "@/lib/mail";
 import { taskCompletedHtml } from "@/lib/task-completed-mail";
+import { taskResults } from "@/lib/task-files";
 import { NEGATIVE_RESULTS, POSITIVE_RESULTS, addWorkingDays, findDef, loopRange } from "@/lib/marketing-flows";
 import { isPast, syncConsultingMeeting, syncConsultingSessionEvent, syncSessionEvent, syncTrainingEvents, type InviteResult } from "@/lib/calendar";
 import { DEFAULT_TZ, normalizeTz, tzShort } from "@/lib/timezones";
@@ -30,7 +31,7 @@ import { isDemoMode } from "@/lib/demo/mock";
 import { mexicoToday, seesAllProductivity } from "@/lib/productivity";
 import { trainingDelivered } from "@/lib/projects";
 import { loadProjects } from "@/lib/projects-data";
-import type { ConsultingAttachment, ConsultingChange, ConsultingInput, ConsultingMilestone, ConsultingSession, MarketingLead, MarketingPage, MarketingSend, MarketingStep, MarketingUrl, PsychometricPerson, RecruitmentAttachment, RecruitmentCandidate, RecruitmentVacancy, Subtask, TaskAttachment, TaskProgress, TaskProgressNote, TimeEntry, TrainingAttachment, TrainingRequest } from "@/lib/types";
+import type { ConsultingAttachment, ConsultingChange, ConsultingInput, ConsultingMilestone, ConsultingSession, CustomTask, MarketingLead, MarketingPage, MarketingSend, MarketingStep, MarketingUrl, PsychometricPerson, RecruitmentAttachment, RecruitmentCandidate, RecruitmentVacancy, Subtask, TaskAttachment, TaskProgress, TaskProgressNote, TimeEntry, TrainingAttachment, TrainingRequest } from "@/lib/types";
 
 export type FormState = { error: string } | null;
 
@@ -1189,6 +1190,9 @@ export async function createCustomTaskAction(
     due_date: str(formData, "due_date") || null,
     notify_on_complete: formData.get("notify_on_complete") === "on",
   };
+  // Solo si se eligió: así las demás tareas no dependen de la migración 032
+  const trainingId = str(formData, "training_id");
+  if (trainingId) payload.training_id = trainingId;
 
   let { data, error } = await supabase.from("custom_tasks").insert(payload).select("id").single();
 
@@ -1207,6 +1211,7 @@ export async function createCustomTaskAction(
     `creó la tarea "${title}"${payload.assignee ? ` para ${payload.assignee}` : ""}`
   );
   revalidatePath("/tareas");
+  if (trainingId) revalidatePath(`/capacitaciones/${trainingId}`);
   return { taskId: data.id };
 }
 
@@ -1217,6 +1222,8 @@ export async function updateCustomTaskAction(
     details: string;
     assignee: string;
     client_id: string | null;
+    /** Solo cuando cambió: capacitación a la que pertenece, o null para soltarla. */
+    training_id?: string | null;
     due_date: string | null;
     notify_on_complete?: boolean;
   }
@@ -1235,6 +1242,7 @@ export async function updateCustomTaskAction(
   if (fields.notify_on_complete !== undefined) {
     payload.notify_on_complete = fields.notify_on_complete;
   }
+  if (fields.training_id !== undefined) payload.training_id = fields.training_id;
 
   let { error } = await supabase.from("custom_tasks").update(payload).eq("id", id);
 
@@ -1247,6 +1255,7 @@ export async function updateCustomTaskAction(
   if (error) return { error: error.message };
   await logActivity(supabase, "editó", "tarea", id, `editó la tarea "${title}"`);
   revalidatePath("/tareas");
+  revalidatePath("/capacitaciones/[id]", "page");
   return null;
 }
 
@@ -1271,7 +1280,7 @@ export async function reopenCustomTaskAction(id: string): Promise<FormState> {
  */
 async function notifyTaskCompleted(
   supabase: Awaited<ReturnType<typeof createSupabase>>,
-  task: { id: string; title: string; requested_by: string; assignee: string; due_date: string | null }
+  task: Pick<CustomTask, "id" | "title" | "requested_by" | "assignee" | "training_id">
 ) {
   try {
     const resendKey = process.env.RESEND_API_KEY;
@@ -1292,10 +1301,19 @@ async function notifyTaskCompleted(
       .select("*")
       .eq("task_id", task.id)
       .order("created_at");
+    // Si es de una capacitación, el correo lleva a su ficha: ahí quedan los archivos
+    const { data: training } = task.training_id
+      ? await supabase
+          .from("trainings")
+          .select("id, short_name")
+          .eq("id", task.training_id)
+          .maybeSingle()
+      : { data: null };
     const html = taskCompletedHtml(
       task,
       completedBy || task.assignee,
-      (files ?? []) as unknown as TaskAttachment[]
+      (files ?? []) as unknown as TaskAttachment[],
+      training
     );
 
     await fetch("https://api.resend.com/emails", {
@@ -1337,30 +1355,64 @@ export async function completeCustomTaskAction(id: string): Promise<FormState> {
         await notifyTaskCompleted(supabase, task);
       }
     }
+    if (task.training_id) revalidatePath(`/capacitaciones/${task.training_id}`);
   }
 
   revalidatePath("/tareas");
   return null;
 }
 
-export async function deleteCustomTaskAction(id: string) {
+export async function deleteCustomTaskAction(id: string): Promise<FormState> {
   const supabase = await createSupabase();
 
-  const { data: task } = await supabase.from("custom_tasks").select("title").eq("id", id).maybeSingle();
+  const { data: taskData } = await supabase.from("custom_tasks").select("*").eq("id", id).maybeSingle();
+  const task = taskData as CustomTask | null;
 
-  // Los archivos del bucket no se borran solos con la fila: primero el Storage
-  const { data: files } = await supabase
-    .from("task_attachments")
-    .select("storage_path")
-    .eq("task_id", id);
-  const paths = (files ?? []).map((f: { storage_path: string }) => f.storage_path);
+  const { data: filesData } = await supabase.from("task_attachments").select("*").eq("task_id", id);
+  const files = (filesData ?? []) as unknown as TaskAttachment[];
+
+  // Lo entregado es de la capacitación: si la tarea se borra, pasa a los
+  // archivos de la ficha. Conserva su id para que sigan sirviendo las ligas
+  // que ya se mandaron por correo (/tareas/archivo/<id>).
+  const kept = task?.training_id ? taskResults(task, files) : [];
+  if (task?.training_id && kept.length > 0) {
+    const { error } = await supabase.from("training_attachments").insert(
+      kept.map((f) => ({
+        id: f.id,
+        training_id: task.training_id,
+        storage_path: f.storage_path,
+        file_name: f.file_name,
+        file_size: f.file_size,
+        mime_type: f.mime_type,
+        uploaded_by: f.uploaded_by,
+        created_at: f.created_at,
+      }))
+    );
+    if (error) {
+      return { error: `No se eliminó la tarea, para no perder sus archivos: ${error.message}` };
+    }
+  }
+
+  const { error } = await supabase.from("custom_tasks").delete().eq("id", id);
+  if (error) {
+    // La tarea sigue viva con sus archivos: se deshace la copia en la ficha
+    if (kept.length > 0) {
+      await supabase.from("training_attachments").delete().in("id", kept.map((f) => f.id));
+    }
+    return { error: error.message };
+  }
+
+  // Los archivos del bucket no se borran solos con la fila
+  const keptIds = new Set(kept.map((f) => f.id));
+  const paths = files.filter((f) => !keptIds.has(f.id)).map((f) => f.storage_path);
   if (paths.length > 0) {
     await supabase.storage.from(ATTACHMENTS_BUCKET).remove(paths);
   }
 
-  await supabase.from("custom_tasks").delete().eq("id", id);
   await logActivity(supabase, "eliminó", "tarea", id, `eliminó la tarea "${task?.title ?? ""}"`);
   revalidatePath("/tareas");
+  if (task?.training_id) revalidatePath(`/capacitaciones/${task.training_id}`);
+  return null;
 }
 
 // ---------------- Adjuntos de tareas ----------------
@@ -1409,6 +1461,7 @@ export async function registerAttachmentAction(fields: {
     `subió el archivo "${fields.fileName}" (${fields.category === "entregable" ? "entregable" : "insumo"})`
   );
   revalidatePath("/tareas");
+  revalidatePath("/capacitaciones/[id]", "page");
   return { attachment: data as TaskAttachment };
 }
 
@@ -1833,7 +1886,7 @@ export async function deleteTrainingRequestAction(id: string): Promise<FormState
   return null;
 }
 
-// ---------------- Archivos de team building (migración 011) ----------------
+// ---------------- Archivos de la capacitación o team building (migración 011) ----------------
 
 /** Igual que los adjuntos de tareas: el navegador sube directo a Storage
  *  (tope de 1 MB en Server Actions) y aquí solo se registran los metadatos. */
@@ -1871,7 +1924,7 @@ export async function registerTrainingAttachmentAction(fields: {
   await logActivity(
     supabase,
     "subió",
-    isQuote ? "capacitación" : "team building",
+    fields.storagePath.startsWith("capacitaciones/") ? "capacitación" : "team building",
     fields.trainingId,
     isQuote ? `subió la cotización "${fields.fileName}"` : `subió el archivo "${fields.fileName}"`
   );
@@ -1898,7 +1951,7 @@ export async function deleteTrainingAttachmentAction(id: string): Promise<FormSt
   return null;
 }
 
-/** URL temporal (1 hora) para abrir o descargar un archivo del team building. */
+/** URL temporal (1 hora) para abrir o descargar un archivo de la ficha. */
 export async function getTrainingAttachmentUrlAction(
   id: string
 ): Promise<{ url: string } | { error: string }> {
@@ -1914,10 +1967,11 @@ export async function getTrainingAttachmentUrlAction(
 
   const { data, error } = await supabase.storage
     .from(ATTACHMENTS_BUCKET)
-    .createSignedUrl(file.storage_path, 3600, { download: file.file_name });
+    .createSignedUrl(file.storage_path, 3600);
 
   if (error || !data) return { error: error?.message ?? "No se pudo abrir el archivo." };
-  return { url: data.signedUrl };
+  // La opción `download` de supabase-js codifica dos veces los acentos del nombre
+  return { url: `${data.signedUrl}&download=${encodeURIComponent(file.file_name)}` };
 }
 
 // ================= Consultoría (migración 013) =================

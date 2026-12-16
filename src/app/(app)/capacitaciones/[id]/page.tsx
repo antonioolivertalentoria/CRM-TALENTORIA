@@ -27,10 +27,11 @@ import { todayISO } from "@/lib/format";
 import { OwnerSelect } from "@/components/OwnerSelect";
 import { fetchFacilitators, facilitatorSuggestions } from "@/lib/facilitators";
 import { RequestsSection } from "@/components/RequestsSection";
-import { TrainingAttachments } from "@/components/TrainingAttachments";
+import { TrainingAttachments, type TrainingOrder } from "@/components/TrainingAttachments";
+import { taskResults } from "@/lib/task-files";
 import { QuoteFiles } from "@/components/QuoteFiles";
 import { SurveyReports } from "@/components/SurveyReports";
-import type { Client, Training, Session, Material, MaterialComment, Profile, TrainingAttachment, TrainingRequest } from "@/lib/types";
+import type { Client, CustomTask, TaskAttachment, Training, Session, Material, MaterialComment, Profile, TrainingAttachment, TrainingRequest } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +71,7 @@ export default async function TrainingDetailPage({
     catalog,
     { data: requestsData },
     { data: filesData },
+    { data: linkedData },
   ] = await Promise.all([
     supabase.from("profiles").select("id, full_name, email").order("full_name"),
     materials.length > 0
@@ -85,12 +87,37 @@ export default async function TrainingDetailPage({
     isTeamBuilding
       ? supabase.from("training_requests").select("*").eq("training_id", id).order("position")
       : Promise.resolve({ data: [] }),
-    // Archivos: los del team building y, en capacitaciones, la cotización.
+    // Archivos subidos directo a la ficha (la cotización va aparte, arriba).
     supabase.from("training_attachments").select("*").eq("training_id", id).order("created_at"),
+    // Tareas ligadas (migración 032): tolerante a que aún no haya corrido
+    supabase.from("custom_tasks").select("*").eq("training_id", id).order("created_at"),
   ]);
+
+  // Lo pedido con tareas (constancias, DC-3, gafetes…) y lo que ya se entregó
+  const linkedTasks = (linkedData ?? []) as unknown as CustomTask[];
+  const { data: linkedFilesData } =
+    linkedTasks.length > 0
+      ? await supabase
+          .from("task_attachments")
+          .select("*")
+          .in("task_id", linkedTasks.map((t) => t.id))
+          .order("created_at")
+      : { data: [] };
+  const linkedFiles = (linkedFilesData ?? []) as unknown as TaskAttachment[];
+  const orders: TrainingOrder[] = linkedTasks.map((t) => ({
+    id: t.id,
+    title: t.title,
+    assignee: t.assignee,
+    requested_by: t.requested_by,
+    due_date: t.due_date,
+    completed_at: t.completed_at,
+    done: t.status === "Completada",
+    files: taskResults(t, linkedFiles.filter((f) => f.task_id === t.id)),
+  }));
   const requests = (requestsData ?? []) as unknown as TrainingRequest[];
   const tbFiles = (filesData ?? []) as unknown as TrainingAttachment[];
   const quoteFiles = tbFiles.filter((f) => f.storage_path.startsWith(quoteFolder(id)));
+  const looseFiles = tbFiles.filter((f) => isTeamBuilding || !quoteFiles.includes(f));
   const profiles = (profilesData ?? []) as unknown as Profile[];
   const people = profiles.map((p) => p.full_name);
   const comments = (commentsData ?? []) as unknown as MaterialComment[];
@@ -346,7 +373,12 @@ export default async function TrainingDetailPage({
         facilitators={facilitatorSuggestions(people, catalog)}
       />
 
-      {isTeamBuilding && <TrainingAttachments trainingId={training.id} attachments={tbFiles} />}
+      <TrainingAttachments
+        trainingId={training.id}
+        attachments={looseFiles}
+        orders={orders}
+        isTeamBuilding={isTeamBuilding}
+      />
 
       {/* Seguimiento del team building: encuesta al cliente contratante */}
       {isTeamBuilding && (

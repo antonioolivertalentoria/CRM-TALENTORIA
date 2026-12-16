@@ -49,10 +49,16 @@ export function fileIcon(mime: string, name: string): string {
 export function TaskAttachments({
   taskId,
   attachments,
+  defaultCategory = "insumo",
+  trainingName = "",
   onChanged,
 }: {
   taskId: string;
   attachments: TaskAttachment[];
+  /** Cómo se sube de entrada: "entregable" para quien hace la tarea que otro pidió. */
+  defaultCategory?: "insumo" | "entregable";
+  /** Capacitación de la tarea: sus entregables se ven también en esa ficha. */
+  trainingName?: string;
   onChanged?: () => void;
 }) {
   const [items, setItems] = useState<TaskAttachment[]>(attachments);
@@ -60,7 +66,7 @@ export function TaskAttachments({
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   // A qué espacio va lo próximo que se suba: insumo o entregable
-  const [uploadAs, setUploadAs] = useState<"insumo" | "entregable">("insumo");
+  const [uploadAs, setUploadAs] = useState<"insumo" | "entregable">(defaultCategory);
   const [pending, startTransition] = useTransition();
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -247,6 +253,12 @@ export function TaskAttachments({
           </button>
         ))}
       </div>
+
+      {trainingName && (
+        <p className="mb-1.5 text-[11px] text-slate-500">
+          📁 Los entregables quedan guardados también en la capacitación «{trainingName}».
+        </p>
+      )}
 
       {uploading.length > 0 && (
         <p className="mb-2 text-xs text-slate-400">Subiendo {uploading.join(", ")}…</p>

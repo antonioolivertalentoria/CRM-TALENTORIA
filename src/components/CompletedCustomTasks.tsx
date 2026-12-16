@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { reopenCustomTaskAction, deleteCustomTaskAction } from "@/lib/actions";
 import { formatDate } from "@/lib/format";
 import type { CustomTask, TaskAttachment } from "@/lib/types";
@@ -102,6 +103,14 @@ export function CompletedCustomTasks({
                       {t.requested_by && t.requested_by !== t.assignee ? ` · La pidió ${t.requested_by}` : ""}
                       {t.completed_at ? ` · Completada el ${formatDate(t.completed_at.slice(0, 10))}` : ""}
                     </p>
+                    {t.training_id && (
+                      <Link
+                        href={`/capacitaciones/${t.training_id}#archivos`}
+                        className="text-xs font-semibold text-brand-cyan-dark hover:underline"
+                      >
+                        📁 Ver los archivos en la capacitación
+                      </Link>
+                    )}
                     <FileGroup label="📤 Entregables" files={files.filter((f) => f.category === "entregable")} />
                     <FileGroup label="📥 Insumos" files={files.filter((f) => f.category !== "entregable")} />
                   </div>
@@ -121,7 +130,10 @@ export function CompletedCustomTasks({
                     disabled={pending}
                     onClick={() => {
                       if (confirm(`¿Eliminar definitivamente "${t.title}"?`)) {
-                        startTransition(() => deleteCustomTaskAction(t.id));
+                        startTransition(async () => {
+                          const res = await deleteCustomTaskAction(t.id);
+                          if (res?.error) alert(res.error);
+                        });
                       }
                     }}
                     className="shrink-0 text-slate-300 transition hover:text-red-500"

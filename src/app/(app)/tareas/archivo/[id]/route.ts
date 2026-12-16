@@ -21,11 +21,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.redirect(new URL("/login", request.url));
 
-  const { data: file } = await supabase
+  const { data: taskFile } = await supabase
     .from("task_attachments")
     .select("storage_path, file_name")
     .eq("id", id)
     .maybeSingle();
+  // Si la tarea se borró, su entregable pasó a la capacitación con el mismo id
+  const { data: file } = taskFile
+    ? { data: taskFile }
+    : await supabase
+        .from("training_attachments")
+        .select("storage_path, file_name")
+        .eq("id", id)
+        .maybeSingle();
   if (!file) return notAvailable("Este archivo ya no está en el CRM: lo eliminaron, o se eliminó su tarea.", 404);
 
   const { data, error } = await supabase.storage
